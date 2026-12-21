@@ -2,7 +2,7 @@
 
 This model covers the implementation at `f087746` and the M0 hardening described in [ADR 0001](adr/0001-require-unambiguous-named-log-destination.md). It describes checked-in source and deployment templates. Deployment controls require separate runtime evidence.
 
-The M2 disposable fixture verified the Secret-backed proxy, private TLS trust, static log scope and chart ingress policy for its synthetic configuration. Dynamic tenant and workload ownership remains open, including Application recreation and cluster rebinding. [Runtime evidence](../development/EVIDENCE.md#2026-12-18-m2-01-packaged-log-path-and-ingress) · [Proposed ownership decision](adr/0002-authoritative-log-ownership.md)
+The M2 disposable fixture verified the Secret-backed proxy, private TLS trust, static log scope and chart ingress policy for its synthetic configuration. The owner has approved current ownership only, and the fixture now verifies scoped Argo CD and live Kubernetes identity reads. Product enforcement of dynamic tenant and workload ownership remains open, including denial on Application recreation and cluster rebinding. [Runtime evidence](../development/EVIDENCE.md#2026-12-18-m2-01-packaged-log-path-and-ingress) · [Accepted ownership decision](adr/0002-authoritative-log-ownership.md)
 
 | Boundary | Data and authority | Controls visible in source | Qualification needed |
 | --- | --- | --- | --- |

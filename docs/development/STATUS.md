@@ -1,6 +1,6 @@
 # Development status
 
-**Milestone** M2-01 fixture verified, M2-02 awaiting an ownership decision · **Branch** `feat/argoorbit-initial-release` · **Baseline** `f087746bc7d5513c9111d65b0e14ad95e0916e3f` · [Draft PR #1](https://github.com/soltaninasab/argoorbit/pull/1)
+**Milestone** M2-01 fixture verified, M2-02 ownership contract approved · **Branch** `feat/argoorbit-initial-release` · **Baseline** `f087746bc7d5513c9111d65b0e14ad95e0916e3f` · [Draft PR #1](https://github.com/soltaninasab/argoorbit/pull/1)
 
 ## Completed work
 
@@ -12,17 +12,20 @@
 - Verified the first M2-01 cases in disposable Kind. Argo CD 3.6.7 served HTTPS, the native proxy accepted a permitted app and extension request, and it returned HTTP 401 for a different app and an account without extension invoke. The fixture uses Argo CD's version endpoint and deletes the cluster on exit. [Native proxy evidence](EVIDENCE.md#2026-12-18-m2-01-native-proxy-rbac)
 - Verified the packaged ArgoOrbit backend through the patched Argo CD proxy in disposable Kind. Its Secret-backed key and private CA settings worked. One authorized request returned the exact scoped record and six denied requests added zero provider calls. Ingress was blocked for an unrelated pod in the Argo CD namespace and a matching label in another namespace. [Packaged fixture evidence](EVIDENCE.md#2026-12-18-m2-01-packaged-log-path-and-ingress)
 - Advanced M9-01 independently of M2-02. Pinned both OCI builders and runtime base indexes, verified the copied extension bundle, and added npm, Go and High/Critical OCI advisory gates. The local redacted history scan and corrected manifest lint passed. [Evidence](EVIDENCE.md#2026-12-21-m9-01-development-supply-chain-checks)
+- Replaced the BusyBox extension runtime with a static Go installer that preserves the output path and copied bytes. Image, manifest, and redacted history checks passed in hosted CI. [Installer and automated checks](EVIDENCE.md#2026-12-21-m9-01-installer-remediation-and-automated-checks)
+- Advanced M3-01 provider response validation. The 12 existing authorization tests and 17 new provider-response cases passed, as did source and packaged-fixture CI. [Evidence](EVIDENCE.md#2026-12-21-m3-01-provider-response-contract-subset)
+- Started approved M2-02. The real Argo CD fixture proves scoped Application and managed resource-tree UID reads, expected cluster-name lookup, matching live Pod and cluster namespace UID reads, denied unrelated reads, and identification of a recreated same-name Application. [Ownership evidence](EVIDENCE.md#2026-12-21-m2-02-scoped-ownership-authority)
 
 ## Open work and blockers
 
-- M2-02 requires a decision on eligibility for departed Pods and authority to read current ownership and stable cluster identity. Keep live log access outside qualification scope. [Proposed ADR](../architecture/adr/0002-authoritative-log-ownership.md)
-- Three BusyBox advisory matches remain open (one Medium, two Low). The supported replacement or a smaller init runtime needs verification; full candidate security qualification remains open.
+- The owner approved current Pod ownership only and scoped authoritative read access on 2026-12-21. M2-02 still requires proof of API freshness, immutable destination binding, and current ownership denial. [Accepted ADR](../architecture/adr/0002-authoritative-log-ownership.md)
+- The three BusyBox advisory matches were eliminated from the development image by replacing the multi-call runtime with a static Go installer. Full candidate security and source review remain open.
 - Production qualification is open across host browser, deployment lifecycle, full security and dependency review, performance, operations, offline and release-candidate gates. The maturity score is **57/140**.
 - License, canonical module path and public distribution destinations remain owner decisions. Existing module and chart defaults are documented in [COMPATIBILITY.md](COMPATIBILITY.md). The FMRA environment does not have authorization for this work.
 
 ## Exact next action
 
-If the owner approves [ADR 0002](../architecture/adr/0002-authoritative-log-ownership.md), use the disposable host to verify scoped Application and resource-tree lookup and an immutable cluster binding, then add an Application recreation denial regression. While that decision is pending, continue M9-01 by qualifying a pinned BusyBox replacement against the three advisory matches and the extension copy test, then automate the redacted history and manifest checks in CI. [Roadmap](ROADMAP.md#prioritized-backlog)
+Resume approved [ADR 0002](../architecture/adr/0002-authoritative-log-ownership.md). Implement the backend's fail-closed authoritative resolver using the scoped Argo CD and live Kubernetes read contracts verified at `bddc40e`. Bind each grant to the expected Application UID and cluster identity, verify live Pod UID and resource tracking/owner chain, and require no provider call on same-name Application recreation, Pod churn, changed destination/project, unavailable authorities, or stale resource data. Keep the existing experimental log path outside supported use until these checks pass. [Roadmap](ROADMAP.md#prioritized-backlog)
 
 ## Tools and handoff
 

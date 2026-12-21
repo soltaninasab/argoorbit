@@ -86,6 +86,35 @@ Recovery reconciled the clean index, tracked branch `d665363`, matching remote/P
 
 Full G07 remains open for release artifact and source security qualification. Checksums pin all scanner downloads used in CI. The Dockerfiles exclude unrelated build context, retain multi-platform base indexes, and preserve the existing extension install command. The new image tests exercise actual copied bytes. No image was published. [Go release security history](https://go.dev/doc/devel/release) · [Node security release](https://nodejs.org/en/blog/release/v24.24.0)
 
+## 2026-12-21 M9-01 installer remediation and automated checks
+
+At `87f19a9` all four recorded CI jobs passed. The previous extension image's only BusyBox invocation was copying the bundled JS. Upstream describes 1.38.0 as unstable, so the development image now uses a dedicated static Go installer from the already pinned Go 1.26.12 build stage, with a scratch runtime. It atomically replaces the same fixed target file. [Upstream BusyBox release status](https://busybox.net/) · [Installer change](https://github.com/soltaninasab/argoorbit/commit/61637ad520db5136c09a79b37031db3de3d109a0)
+
+| Gate subset | Result |
+| --- | --- |
+| G02/G03 installer | **PASS.** `bash scripts/check-extension-image.sh` in Linux amd64 CI verified the declared non-root user, copy, repeat copy, replacement of a destination symlink without changing its referent, failure on read-only target and preserved original digest, and bundle registration. The output SHA-256 remained `2eaa0516c7baf17e622b4e856b0289e1eaae365084de0d2939e902a896685a02`. Image ID `sha256:299635397425e55a5af5d8e73cdd32bbd2de70a47ab877914295e5d72c3c19d9`. Local Go 1.25.5 vet and Linux amd64/arm64 cross-builds passed; ARM64 execution is pending. [Image job](https://github.com/soltaninasab/argoorbit/actions/runs/50784106101/job/156717680342) |
+| G07 image advisories | **PASS** in the same image job. Grype 0.124.0, DB built 2026-12-21T06:26:26Z, reported zero matches for the extension and backend (`sha256:015483c6b705f2c6d15dd93c5d2a2a6349c7ce644aac7b18615b2569b356761f`). CVE-2025-60876, CVE-2025-46394 and CVE-2024-58251 were eliminated from the new development extension image by removing the BusyBox component. |
+| G06 manifest lint | **PASS** using checksum-pinned KubeLinter 0.8.3 on default and one-replica/private-CA package renders. [Helm job](https://github.com/soltaninasab/argoorbit/actions/runs/50784106101/job/156717680261) |
+| G07 secret history | **PASS.** The new read-only PR job uses full reachable history and checksum-pinned Gitleaks 8.30.1 with redaction. It scanned 20 commits and reported no leaks. [History job](https://github.com/soltaninasab/argoorbit/actions/runs/50784106101/job/156717679868) |
+| G13 scoped review | **PASS.** Reviewed the fixed-path installer, atomic rename, permission and failure behavior, unchanged copied bytes, image build context, scanner checksums and read-only workflow permissions. The old command override requires migration to the default entrypoint. Full candidate controls remain separate. |
+
+## 2026-12-21 M3-01 provider response contract subset
+
+The provider previously could return more than the requested 100 results or omit a hit array and still produce a successful response. The change `d1fde18` rejects malformed or incomplete responses and enforces the existing documented output limit. The valid empty array and projected record contract are retained. The synthetic provider now returns Elasticsearch's completion and shard status fields. [Elasticsearch search response](https://www.elastic.co/docs/api/doc/elasticsearch/v8/operation/operation-search)
+
+- **PASS** on the changed worktree for `go test -count=1 -v ./...`, `go vet ./...`, `go build ./...` and fixture vet with Go 1.25.5 on Windows. The 12 existing scope cases and 17 new provider tests passed, including empty/one/limit, over-limit, missing or null hits, timeout, terminated early, negative/failed/missing shard status, wrong field type, malformed and oversized response. Each case verifies slot release. Hosted Go race, scans, Helm and real proxy fixture jobs all passed at `d1fde18`. [Source and image checks](https://github.com/soltaninasab/argoorbit/actions/runs/50784539234) · [Host fixture](https://github.com/soltaninasab/argoorbit/actions/runs/50784539290)
+
+Cancellation, transport timeout, config validation, and real vendor compatibility remain M3-01 work. The core ownership change is still M2-02.
+
+## 2026-12-21 M2-02 scoped ownership authority
+
+The owner approved current ownership only and scoped authoritative read access. The disposable fixture at `4b6b3ef` creates a synthetic Git repository with a single Pod, serves it over the fixture TLS endpoint, and lets Argo CD reconcile it at the exact local commit. The provider and proxy regression still run with synthetic data.
+
+- **PASS** for initial G04 ownership-read qualification. A dedicated Argo CD API-key account with `applications, get` on `default/fixture-ownership` returned the matching Kubernetes Application UID and a resource-tree Pod UID. An unrelated application and its resource tree returned 403, and invoking an extension without permission returned 401. The provider count remained unchanged. [Ownership fixture job](https://github.com/soltaninasab/argoorbit/actions/runs/50785174442/job/156721340150)
+- The Argo CD Application GET uses a Kubernetes client read, while `ResourceTree` uses an informer and cached application resource data. A matching tree alone is insufficient to prove live ownership. The fixture therefore adds a scoped Kubernetes token, exact Pod and namespace UID reads, and an Argo CD cluster-name lookup with permission for the expected server. [Accepted ADR and pinned source references](../architecture/adr/0002-authoritative-log-ownership.md)
+- **PASS** for expanded authority prerequisites at `bddc40e`. The fixture distinguished a recreated same-name Application by current UID. The Argo CD cluster lookup resolved `in-cluster` to the expected server. A separate Kubernetes service account had exact `get` access to the named Pod and `kube-system` namespace, matched both UIDs, and received 403 for unrelated Pod/Secret lists and namespace reads. The ownership checks made no additional provider calls. All source, image, history and Helm checks passed on the same revision. [Expanded fixture](https://github.com/soltaninasab/argoorbit/actions/runs/50785600602/job/156722825595) · [Other PR checks](https://github.com/soltaninasab/argoorbit/actions/runs/50785600578)
+- This verifies the APIs, scoped credentials, and identity signals in the synthetic single-cluster environment. The product still needs the resolver wired into log authorization, including current resource tracking/owner-chain validation, immutable endpoint binding, and denial before provider access on any mismatch or unavailable authority.
+
 ## Qualification gaps
 
 | Gate | State and remaining evidence |
