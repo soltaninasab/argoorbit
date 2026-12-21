@@ -7,3 +7,5 @@
 !ui/src/**
 !ui/test/
 !ui/test/**
+!images/
+!images/extension-installer.go
