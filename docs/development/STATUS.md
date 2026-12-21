@@ -11,16 +11,18 @@
 - Completed M1-01. PR CI uses immutable Action references, pinned Go and Node, and a separate checksum-pinned Helm job. Both Ubuntu jobs passed, and Helm rendered the packaged and source charts identically on Windows and Ubuntu. [M1-01 evidence](EVIDENCE.md#2026-12-18-m1-01)
 - Verified the first M2-01 cases in disposable Kind. Argo CD 3.6.7 served HTTPS, the native proxy accepted a permitted app and extension request, and it returned HTTP 401 for a different app and an account without extension invoke. The fixture uses Argo CD's version endpoint and deletes the cluster on exit. [Native proxy evidence](EVIDENCE.md#2026-12-18-m2-01-native-proxy-rbac)
 - Verified the packaged ArgoOrbit backend through the patched Argo CD proxy in disposable Kind. Its Secret-backed key and private CA settings worked. One authorized request returned the exact scoped record and six denied requests added zero provider calls. Ingress was blocked for an unrelated pod in the Argo CD namespace and a matching label in another namespace. [Packaged fixture evidence](EVIDENCE.md#2026-12-18-m2-01-packaged-log-path-and-ingress)
+- Advanced M9-01 independently of M2-02. Pinned both OCI builders and runtime base indexes, verified the copied extension bundle, and added npm, Go and High/Critical OCI advisory gates. The local redacted history scan and corrected manifest lint passed. [Evidence](EVIDENCE.md#2026-12-21-m9-01-development-supply-chain-checks)
 
 ## Open work and blockers
 
 - M2-02 requires a decision on eligibility for departed Pods and authority to read current ownership and stable cluster identity. Keep live log access outside qualification scope. [Proposed ADR](../architecture/adr/0002-authoritative-log-ownership.md)
+- Three BusyBox advisory matches remain open (one Medium, two Low). The supported replacement or a smaller init runtime needs verification; full candidate security qualification remains open.
 - Production qualification is open across host browser, deployment lifecycle, full security and dependency review, performance, operations, offline and release-candidate gates. The maturity score is **57/140**.
 - License, canonical module path and public distribution destinations remain owner decisions. Existing module and chart defaults are documented in [COMPATIBILITY.md](COMPATIBILITY.md). The FMRA environment does not have authorization for this work.
 
 ## Exact next action
 
-Resolve the owner decision in [ADR 0002](../architecture/adr/0002-authoritative-log-ownership.md). If the current-ownership contract is approved, use the disposable host to verify a scoped Application and resource-tree lookup and establish an immutable cluster binding. Then add an Application recreation test that requires denial and zero provider calls before changing the grant format. [M2 acceptance](ROADMAP.md#prioritized-backlog)
+If the owner approves [ADR 0002](../architecture/adr/0002-authoritative-log-ownership.md), use the disposable host to verify scoped Application and resource-tree lookup and an immutable cluster binding, then add an Application recreation denial regression. While that decision is pending, continue M9-01 by qualifying a pinned BusyBox replacement against the three advisory matches and the extension copy test, then automate the redacted history and manifest checks in CI. [Roadmap](ROADMAP.md#prioritized-backlog)
 
 ## Tools and handoff
 

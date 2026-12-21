@@ -11,6 +11,14 @@ spec:
       labels: {app.kubernetes.io/instance: {{ .Release.Name }}}
     spec:
       automountServiceAccountToken: false
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}}
+                topologyKey: kubernetes.io/hostname
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

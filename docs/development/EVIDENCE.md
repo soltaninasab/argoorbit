@@ -72,6 +72,20 @@ The same fixture passed at `bb27aa0` after the registry pin change. The job reco
 
 The real-host test covers the ArgoOrbit path through the synthetic provider, including CA mounts and scoped deployment traffic. Application lifecycle and Pod ownership, vendor Elasticsearch behavior, host browser workflows, and chart upgrade/rollback remain separate gates.
 
+## 2026-12-21 M9-01 development supply-chain checks
+
+Recovery reconciled the clean index, tracked branch `d665363`, matching remote/PR head, and the single uncommitted quality-gates edit. Source, Helm, extension image and disposable host jobs all succeeded. [Source, Helm and image scans](https://github.com/soltaninasab/argoorbit/actions/runs/50767212936) · [Host regression](https://github.com/soltaninasab/argoorbit/actions/runs/50767212639)
+
+| Gate subset | Result |
+| --- | --- |
+| G02 image build | **PASS.** OCI builders aligned with CI Go 1.26.12 and Node 24.24.0. CI verified upstream image indexes include Linux amd64 and arm64 descriptors. The Linux amd64 extension image ran as UID/GID 65532 with a read-only root, no capabilities or network, then the copied bundle passed the same registration test. Bundle SHA-256 `2eaa0516c7baf17e622b4e856b0289e1eaae365084de0d2939e902a896685a02`. Image ID `sha256:7c071641f2a1e94a2f7588137eac3c7ee0f7f4f19f77ca1120d4f45b00ca2834`. ARM64 descriptors are available but ARM64 runtime remains untested. |
+| G07 dependency advisories | **PASS** for the scoped commands on Ubuntu and the local npm audit. `npm audit --json` reported zero vulnerabilities, and Go 1.26.12 with `govulncheck@v1.11.0 ./...` reported no vulnerabilities. No backend module or npm lockfile changes were required. [Source job](https://github.com/soltaninasab/argoorbit/actions/runs/50766876535/job/156659680103) |
+| G07 image advisories | **PASS** at the High/Critical threshold using checksum-pinned Grype 0.124.0, DB built 2026-12-21T06:26:26Z. Backend local image ID `sha256:b8d61ec6b6f2fc2520311d2f5d3abd90b592d7e2fdb36d7406459e1536e2d543` had no matches. Extension image reported BusyBox 1.37.0 CVE-2025-60876 (Medium, wget), CVE-2025-46394 (Low, tar), and CVE-2024-58251 (Low, netstat). The init entrypoint only copies the bundled JS and has no network in the test. The findings remain open for remediation and reassessment before release. [Image job](https://github.com/soltaninasab/argoorbit/actions/runs/50767212936/job/156660792639) |
+| G07 secret history | **PASS** on `d665363`. Checksum-verified Gitleaks 8.30.1 on Windows ran `gitleaks git --no-banner --redact=100 --log-opts=HEAD .` against 18 reachable commits and reported no leaks. |
+| G06 manifest lint | **FAIL** on `d665363` before correction. KubeLinter 0.8.3 reported missing anti-affinity for the default two replicas. Added preferred anti-affinity using release instance and hostname, preserving single-node scheduling. Helm 3.22.2 strict lint and KubeLinter default and one-replica/private-CA renders then **PASS** on the corrected worktree. |
+
+Full G07 remains open for release artifact and source security qualification. Checksums pin all scanner downloads used in CI. The Dockerfiles exclude unrelated build context, retain multi-platform base indexes, and preserve the existing extension install command. The new image tests exercise actual copied bytes. No image was published. [Go release security history](https://go.dev/doc/devel/release) · [Node security release](https://nodejs.org/en/blog/release/v24.24.0)
+
 ## Qualification gaps
 
 | Gate | State and remaining evidence |

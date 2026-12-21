@@ -4,6 +4,8 @@ The baseline at `f087746`, assessed on 2026-12-18, was **56/140**. The current s
 
 Testing advances from 4 to 5 after repeatable hosted tests deployed the packaged backend, verified the exact scoped log response and provider call counts, and measured ingress controls. Security still has an open P0 ownership/lifecycle gap and requires full supply-chain qualification. [Packaged fixture results](EVIDENCE.md#2026-12-18-m2-01-packaged-log-path-and-ingress)
 
+M9-01 now has development image and dependency scanner evidence. The score remains 57/140 while the unresolved ownership contract, scanner findings, candidate and platform qualification remain open. [Supply-chain evidence](EVIDENCE.md#2026-12-21-m9-01-development-supply-chain-checks)
+
 | Dimension | Score /10 | Evidence and gap | Next evidence |
 | --- | ---: | --- | --- |
 | Product vision | 7 | Plan and README define application-centric workflows and scope. Preview tests exercise primary inventory interactions. Operator/tenant workflows lack host validation. | Validate core use cases and acceptance with the supported host in M2/M5. |
