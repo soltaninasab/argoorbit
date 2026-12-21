@@ -21,6 +21,7 @@ kubectl -n argocd patch configmap argocd-cm --type merge --patch-file /dev/stdin
 data:
   accounts.fixture-viewer: apiKey
   accounts.fixture-no-invoke: apiKey
+  accounts.fixture-ownership-reader: apiKey
   extension.config.argoorbit-fixture: |
     services:
     - url: https://argocd-server.argocd.svc
@@ -42,6 +43,7 @@ data:
     p, fixture-viewer, extensions, invoke, argoorbit-fixture, allow
     p, fixture-viewer, extensions, invoke, argoorbit-log-fixture, allow
     p, fixture-no-invoke, applications, get, default/fixture-visible, allow
+    p, fixture-ownership-reader, applications, get, default/fixture-ownership, allow
 YAML
 cat tls.crt argoorbit-logs.crt > proxy-ca.crt
 kubectl -n argocd create configmap fixture-proxy-trust --from-file=ca.crt=proxy-ca.crt
@@ -109,7 +111,6 @@ mint_token() {
 }
 viewer=$(mint_token fixture-viewer)
 no_invoke=$(mint_token fixture-no-invoke)
-unset admin_token
 
 proxy_request() {
   "${client[@]}" -H "Cookie: argocd.token=$1" -H 'Argocd-Project-Name: default' \
@@ -161,3 +162,8 @@ test "$denied_direct" = 403
 test "$(provider_count)" = 1
 printf 'Denied requests made zero additional provider calls\n'
 check_log_ingress
+
+# shellcheck source=scripts/fixtures/check-ownership.sh
+source "$repo_root/scripts/fixtures/check-ownership.sh"
+check_ownership_fixture "$base" "$version_route" "${client[@]}"
+unset admin_token

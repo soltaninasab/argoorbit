@@ -6,10 +6,12 @@ deploy_log_fixture() {
   local -a packages
 
   mkdir -p provider-image chart
+  create_ownership_repository
   CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -o provider-image/provider "$repo_root/scripts/fixtures/log-provider.go"
   docker build -t argoorbit-log-provider:ci -f - provider-image <<'DOCKERFILE'
 FROM scratch
 COPY --chmod=0555 provider /provider
+COPY --chmod=0555 fixture.git /repo/fixture.git
 USER 65532:65532
 ENTRYPOINT ["/provider"]
 DOCKERFILE
@@ -95,6 +97,38 @@ YAML
   helm install argoorbit-logs "${packages[0]}" --namespace argocd --wait --timeout 90s \
     --set-string image=argoorbit-backend:ci --set replicas=1 \
     --set-string tlsSecret=argoorbit-logs-tls --set-string providerCAConfigMap=argoorbit-provider-ca
+}
+
+create_ownership_repository() {
+  mkdir -p ownership-source
+  cat > ownership-source/pod.yaml <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ownership-fixture-pod
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+  - name: sleeper
+    image: docker.io/library/redis@sha256:de4d18872bf67ad0bd62224a712263975ca1d53b9b1d0d5d076082e7fa887890
+    command: [sleep, "3600"]
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities: {drop: ["ALL"]}
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+YAML
+  git -C ownership-source init --initial-branch=main
+  git -C ownership-source add pod.yaml
+  git -C ownership-source -c user.name='ArgoOrbit fixture' -c user.email=fixture@example.invalid commit -m 'Synthetic ownership fixture'
+  git clone --bare ownership-source provider-image/fixture.git
+  git --git-dir=provider-image/fixture.git update-server-info
 }
 
 check_log_ingress() {

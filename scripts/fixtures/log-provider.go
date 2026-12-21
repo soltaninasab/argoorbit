@@ -44,6 +44,8 @@ func main() {
 	}
 	var calls atomic.Uint64
 	mux := http.NewServeMux()
+	// This read-only Git repository contains only the synthetic Pod manifest.
+	mux.Handle("GET /repo/", http.StripPrefix("/repo/", http.FileServer(http.Dir("/repo"))))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
