@@ -1,6 +1,6 @@
 # Development status
 
-**Milestone** M2-01 fixture verified, M2-02 direct Pod validated, Deployment path in qualification · **Branch** `feat/argoorbit-initial-release` · **Baseline** `f087746bc7d5513c9111d65b0e14ad95e0916e3f` · [Draft PR #1](https://github.com/soltaninasab/argoorbit/pull/1)
+**Milestone** M2-01 fixture verified, M2-02 direct Pod and Deployment validated, isolated lifecycle checks in qualification · **Branch** `feat/argoorbit-initial-release` · **Baseline** `f087746bc7d5513c9111d65b0e14ad95e0916e3f` · [Draft PR #1](https://github.com/soltaninasab/argoorbit/pull/1)
 
 ## Completed work
 
@@ -20,14 +20,14 @@
 
 ## Open work and blockers
 
-- The owner approved current Pod ownership only and scoped authoritative read access on 2026-12-21. M2-02 now has direct Pod host evidence. The bounded Deployment owner path has local tests and its expanded fixture awaits CI. Additional lifecycle, entitlement and collector qualification remain open. [Accepted ADR](../architecture/adr/0002-authoritative-log-ownership.md)
+- The owner approved current Pod ownership only and scoped authoritative read access on 2026-12-21. M2-02 now has direct Pod host evidence. The bounded Deployment owner path passed local and hosted tests at 191bcf3. The next fixture isolates tracking reassignment, authority revocation, Application UID and Pod UID changes and dedicated log entitlement. Collector and broader compatibility qualification remain open. [Accepted ADR](../architecture/adr/0002-authoritative-log-ownership.md)
 - The three BusyBox advisory matches were eliminated from the development image by replacing the multi-call runtime with a static Go installer. Full candidate security and source review remain open.
 - Production qualification is open across host browser, deployment lifecycle, full security and dependency review, performance, operations, offline and release-candidate gates. The maturity score is **57/140**.
 - License, canonical module path and public distribution destinations remain owner decisions. Existing module and chart defaults are documented in [COMPATIBILITY.md](COMPATIBILITY.md). The FMRA environment does not have authorization for this work.
 
 ## Exact next action
 
-Qualify the bounded Pod → ReplicaSet → Deployment resolver and the expanded disposable Argo CD fixture. After it passes, isolate Application recreation with unchanged Pod identities and verify live tracking reassignment and authority revocation through the product route. Other controller kinds remain denied pending qualification. [Roadmap](ROADMAP.md#prioritized-backlog)
+Qualify the independent lifecycle and entitlement fixture. After it passes, review M2-02 acceptance and address any missing project/cluster reassignment or concurrency cases as needed before proceeding to real-host frontend lifecycle. Other controller kinds remain denied pending qualification. [Roadmap](ROADMAP.md#prioritized-backlog)
 
 ## Tools and handoff
 

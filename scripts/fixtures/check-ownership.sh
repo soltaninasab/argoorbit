@@ -84,26 +84,113 @@ YAML
   printf 'Scoped ownership API returned the current Application and managed Pod UIDs; independent kube-system UID was available\n'
 }
 
+# Each lifecycle denial starts from a verified authorization and asserts that
+# the provider count remains unchanged. Restoring/regranting is fixture-only.
 check_ownership_churn() {
-  local viewer=$1 log_route=$2 base=$3 old_app old_pod current managed_pod
+  local viewer=$1 log_route=$2 base=$3 old_app new_app direct_uid managed_uid managed_pod reader
   local -a client=("${@:4}")
+  local expected=1
   old_app=$(kubectl -n argocd get application fixture-ownership -o jsonpath='{.metadata.uid}')
+  direct_uid=$(kubectl -n default get pod ownership-fixture-pod -o jsonpath='{.metadata.uid}')
   managed_pod=$(kubectl -n default get pod -l app=ownership-fixture-deployment -o jsonpath='{.items[0].metadata.name}')
-  old_pod=$(kubectl -n default get pod "$managed_pod" -o jsonpath='{.metadata.uid}')
-  kubectl -n default delete pod "$managed_pod" --wait=true --timeout=60s
+  managed_uid=$(kubectl -n default get pod "$managed_pod" -o jsonpath='{.metadata.uid}')
+  reader=$(mint_token fixture-ownership-reader)
+
+  kubectl -n default delete rolebinding fixture-deployment-read
+  wait_owner_read no
   test "$(proxy_request "$viewer" fixture-ownership "$log_route" --output /dev/null --write-out '%{http_code}')" = 403
-  test "$(provider_count)" = 1
-  current=$(kubectl -n default get pod "$managed_pod" --ignore-not-found -o jsonpath='{.metadata.uid}')
-  test "$current" != "$old_pod"
-  printf 'Deleted or replaced Deployment Pod UID was denied without provider access\n'
+  test "$(provider_count)" = "$expected"
+  printf 'Revoked Deployment read authority was denied without provider access
+'
+  kubectl -n default create rolebinding fixture-deployment-read --role=fixture-deployment-read --serviceaccount=default:fixture-owner-read
+  wait_owner_read yes
+  check_restored_log "$viewer" "$log_route" "$((++expected))"
+
+  kubectl -n argocd patch application fixture-ownership --type merge \
+    --patch '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}'
+  kubectl -n default annotate pod ownership-fixture-pod --overwrite \
+    argocd.argoproj.io/tracking-id=foreign:/Pod:default/ownership-fixture-pod
+  test "$(kubectl -n default get pod ownership-fixture-pod -o jsonpath='{.metadata.uid}')" = "$direct_uid"
+  test "$(proxy_request "$viewer" fixture-ownership "$log_route" --output /dev/null --write-out '%{http_code}')" = 403
+  test "$(provider_count)" = "$expected"
+  printf 'Reassigned Pod tracking was denied without provider access
+'
+  kubectl -n default annotate pod ownership-fixture-pod --overwrite \
+    argocd.argoproj.io/tracking-id=fixture-ownership:/Pod:default/ownership-fixture-pod
+  wait_owned_pods "$base" "$reader" "$direct_uid" "$managed_uid" "${client[@]}"
+  check_restored_log "$viewer" "$log_route" "$((++expected))"
+
   kubectl -n argocd delete application fixture-ownership --wait=true --timeout=30s
   kubectl -n argocd create -f ownership-application.yaml
-  "${client[@]}" --fail --oauth2-bearer "$(mint_token fixture-ownership-reader)" \
-    "$base/api/v1/applications/fixture-ownership?appNamespace=argocd" |
-    jq -e --arg old "$old_app" '.metadata.uid != $old and (.metadata.uid | length > 0) and .metadata.name == "fixture-ownership"' >/dev/null
+  kubectl -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced application/fixture-ownership --timeout=120s
+  new_app=$(kubectl -n argocd get application fixture-ownership -o jsonpath='{.metadata.uid}')
+  test "$new_app" != "$old_app"
+  test "$(kubectl -n default get pod ownership-fixture-pod -o jsonpath='{.metadata.uid}')" = "$direct_uid"
+  test "$(kubectl -n default get pod "$managed_pod" -o jsonpath='{.metadata.uid}')" = "$managed_uid"
+  wait_owned_pods "$base" "$reader" "$direct_uid" "$managed_uid" "${client[@]}"
   test "$(proxy_request "$viewer" fixture-ownership "$log_route" --output /dev/null --write-out '%{http_code}')" = 403
-  test "$(provider_count)" = 1
-  printf 'Recreated Application was denied without provider access\n'
+  test "$(provider_count)" = "$expected"
+  printf 'Recreated Application with unchanged Pod UIDs was denied without provider access
+'
+
+  # Deliberately regrant the new Application UID so the final Pod churn case
+  # cannot pass merely because the Application grant is stale.
+  jq --arg uid "$new_app" '.Applications["argocd:fixture-ownership"].ApplicationUID = $uid' config.json > regrant.json
+  kubectl -n argocd create configmap argoorbit-config --from-file=config.json=regrant.json --dry-run=client -o yaml |
+    kubectl -n argocd apply -f -
+  kubectl -n argocd rollout restart deployment/argoorbit-logs
+  kubectl -n argocd rollout status deployment/argoorbit-logs --timeout=90s
+  check_restored_log "$viewer" "$log_route" "$((++expected))"
+
+  kubectl -n default delete pod "$managed_pod" --wait=true --timeout=60s
+  test "$(kubectl -n argocd get application fixture-ownership -o jsonpath='{.metadata.uid}')" = "$new_app"
+  test "$(kubectl -n default get pod ownership-fixture-pod -o jsonpath='{.metadata.uid}')" = "$direct_uid"
+  test "$(proxy_request "$viewer" fixture-ownership "$log_route" --output /dev/null --write-out '%{http_code}')" = 403
+  test "$(provider_count)" = "$expected"
+  printf 'Deleted Deployment Pod UID was denied without provider access
+'
+}
+
+wait_owner_read() {
+  local expected=$1 attempt actual
+  for attempt in {1..15}; do
+    actual=$(kubectl -n default auth can-i get deployments.apps/ownership-fixture-deployment \
+      --as=system:serviceaccount:default:fixture-owner-read || true)
+    if [[ "$actual" == "$expected" ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  printf 'Deployment read authority did not reach expected state: %s
+' "$expected" >&2
+  return 1
+}
+
+wait_owned_pods() {
+  local base=$1 reader=$2 direct_uid=$3 managed_uid=$4 attempt
+  local -a client=("${@:5}")
+  for attempt in {1..15}; do
+    if "${client[@]}" --fail --oauth2-bearer "$reader" \
+      "$base/api/v1/applications/fixture-ownership/resource-tree?appNamespace=argocd" |
+      jq -e --arg direct "$direct_uid" --arg managed "$managed_uid" '
+        any(.nodes[]; .kind == "Pod" and .uid == $direct) and
+        any(.nodes[]; .kind == "Pod" and .uid == $managed)' >/dev/null; then
+      return 0
+    fi
+    sleep 2
+  done
+  printf 'Expected Pod UIDs did not return to the Application resource tree
+' >&2
+  return 1
+}
+
+check_restored_log() {
+  local viewer=$1 log_route=$2 expected=$3
+  proxy_request "$viewer" fixture-ownership "$log_route" --fail |
+    jq -e '. == [{time:["2026-01-01T00:00:00Z"],message:["scope-probe fixture record"]}]' >/dev/null
+  test "$(provider_count)" = "$expected"
+  printf 'Authorized log access restored with the expected provider count
+'
 }
 
 check_live_identity() {

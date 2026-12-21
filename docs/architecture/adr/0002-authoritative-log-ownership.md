@@ -31,3 +31,7 @@ Controller-owned Pods, Applications in other namespaces, and additional lifecycl
 The next implementation accepts the fixed Pod → ReplicaSet → Deployment relationship. It requires exactly one controller reference at each child, apps/v1 owner references, same-namespace tree entries and exact live object names and UIDs. It verifies root tracking and installation identity and rejects conflicting child tracking. It rejects deleting or untracked ancestors, ambiguous or unknown controllers and missing scoped reads. Only exact named ReplicaSet and Deployment get permissions are needed. No general traversal, list permission or dynamic API discovery is added.
 
 This keeps the explicit Pod UID grant and fail-closed behavior on churn. Other workload controllers remain denied pending scoped qualification.
+
+## Historical-log entitlement
+
+The dedicated proxy extension invoke permission and the native Application get permission jointly authorize entering the historical-log route. The operator must grant the extension permission only to roles entitled to historical logs, independently of native logs/get. The scoped authority reader has neither extension invoke nor log access. The disposable fixture checks the viewer's effective permissions through the Argo CD account authorization API and requires the positive log response and denied app/extension cases. [Argo CD RBAC](https://argo-cd.readthedocs.io/en/release-3.6/operator-manual/rbac/#the-extensions-resource)

@@ -145,6 +145,12 @@ kubectl -n argocd port-forward --address=127.0.0.1 svc/argoorbit-logs 20443:443 
 logs_pid=$!
 log_route='argoorbit-log-fixture/v1/logs?q=scope-probe'
 test "$(provider_count)" = 0
+"${client[@]}" --fail --oauth2-bearer "$viewer" "$base/api/v1/account/can-i/logs/get/default/fixture-ownership" |
+  jq -e '.value == "no"' >/dev/null
+"${client[@]}" --fail --oauth2-bearer "$viewer" "$base/api/v1/account/can-i/extensions/invoke/argoorbit-log-fixture" |
+  jq -e '.value == "yes"' >/dev/null
+printf 'Historical log entitlement uses the dedicated proxy extension invoke permission
+'
 proxy_request "$viewer" fixture-ownership "$log_route" --fail |
   jq -e '. == [{time:["2026-01-01T00:00:00Z"],message:["scope-probe fixture record"]}]' > /dev/null
 test "$(provider_count)" = 1

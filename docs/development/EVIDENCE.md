@@ -130,7 +130,11 @@ Full G04 remained open for controller-owned Pods, isolated Application recreatio
 
 The product resolver now accepts the fixed Pod → ReplicaSet → Deployment chain, matching live controller references, exact UIDs and tree entries, and self-referencing Deployment tracking identity. Unknown, contradictory and ambiguous owner evidence fails closed. The new Go TLS cases exercise successful chains and inherited tracking, missing/foreign tree nodes, stale ReplicaSet or Deployment identities, non-controller and multiple owner references, conflicting tracking, and unavailable reads. The fixture adds a pinned synthetic Deployment with exact named Kubernetes reader RBAC and requires the provider query to contain both granted Pod UIDs.
 
-Local Go tests, vet and shell lint passed. Hosted race and exact-package fixture qualification are pending for this increment.
+- **PASS** for scoped G01/G02/G03/G04/G06/G07/G13 at 191bcf3. Local Windows Go 1.25.5 tests, vet, build and fixture vet passed, as did ShellCheck. All 18 new Deployment owner-chain cases passed. Hosted source/race, image, package/manifest, history and host checks passed. The Kind fixture installed chart SHA-256 597bc6d703ca099c1c49a486ea0d23c613126ded91330e9e151caf9ecf6cd367 and backend image ID sha256:837daa3b0d7f3edf4ca3fe0bd7959cda33a0a2549d347bbef5b7713b13aab522. Named scoped reads matched the two Pod UIDs, ReplicaSet and Deployment, and denied unrelated lists. The exact combined-grant query succeeded and all denial/ingress checks passed, including Deployment Pod churn and recreated Application. [Build and test](https://github.com/soltaninasab/argoorbit/actions/runs/50796505873) · [Host fixture](https://github.com/soltaninasab/argoorbit/actions/runs/50796505742/job/156759636009)
+
+## 2026-12-21 M2-02 independent lifecycle and entitlement checks
+
+Extended the hosted fixture to separate authority revocation/restoration, direct Pod tracking reassignment/restoration, Application recreation while the original Pod UIDs persist, deliberate Application regrant and managed Pod churn. Each denial requires the exact provider count to stay unchanged and each restoration must return the expected record. The added Argo CD account authorization check verifies that the historical-log viewer has the dedicated extension permission without native logs/get. ShellCheck and diff hygiene passed locally. The expanded fixture result is pending.
 
 ## Qualification gaps
 
