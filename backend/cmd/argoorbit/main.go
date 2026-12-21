@@ -40,6 +40,11 @@ type Entry struct {
 	Message []string `json:"message"`
 }
 
+const (
+	maxLogEntries    = 100
+	maxProviderBytes = 2 << 20
+)
+
 func singleHeader(headers http.Header, name string) string {
 	values := headers.Values(name)
 	if len(values) != 1 {
@@ -81,7 +86,7 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	if term != "" {
 		filters = append(filters, M{"match_phrase": M{c.MessageField: term}})
 	}
-	body, _ := json.Marshal(M{"query": M{"bool": M{"filter": filters}}, "_source": false, "fields": []string{c.TimeField, c.MessageField}, "size": 100, "sort": []M{{c.TimeField: "desc"}}, "timeout": "5s", "track_total_hits": false})
+	body, _ := json.Marshal(M{"query": M{"bool": M{"filter": filters}}, "_source": false, "fields": []string{c.TimeField, c.MessageField}, "size": maxLogEntries, "sort": []M{{c.TimeField: "desc"}}, "timeout": "5s", "track_total_hits": false})
 	req, err := http.NewRequestWithContext(r.Context(), "POST", strings.TrimRight(c.Endpoint, "/")+"/"+c.Index+"/_search", bytes.NewReader(body))
 	if err != nil {
 		http.Error(w, "invalid provider configuration", 503)
@@ -102,19 +107,27 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var result struct {
-		TimedOut bool                 `json:"timed_out"`
-		Shards   struct{ Failed int } `json:"_shards"`
-		Hits     struct {
-			Hits []struct{ Fields map[string][]string }
+		TimedOut        *bool                 `json:"timed_out"`
+		TerminatedEarly bool                  `json:"terminated_early"`
+		Shards          struct{ Failed *int } `json:"_shards"`
+		Hits            struct {
+			Hits []*struct{ Fields map[string][]string }
 		}
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
-	if err != nil || len(data) > 2<<20 || json.Unmarshal(data, &result) != nil || result.TimedOut || result.Shards.Failed > 0 {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxProviderBytes+1))
+	if err != nil || len(data) > maxProviderBytes || json.Unmarshal(data, &result) != nil ||
+		result.TimedOut == nil || *result.TimedOut || result.TerminatedEarly ||
+		result.Shards.Failed == nil || *result.Shards.Failed != 0 ||
+		result.Hits.Hits == nil || len(result.Hits.Hits) > maxLogEntries {
 		http.Error(w, "incomplete provider response", 502)
 		return
 	}
 	entries := make([]Entry, 0, len(result.Hits.Hits))
 	for _, hit := range result.Hits.Hits {
+		if hit == nil {
+			http.Error(w, "incomplete provider response", 502)
+			return
+		}
 		entries = append(entries, Entry{hit.Fields[c.TimeField], hit.Fields[c.MessageField]})
 	}
 	w.Header().Set("Content-Type", "application/json")

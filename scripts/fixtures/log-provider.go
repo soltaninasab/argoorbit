@@ -63,7 +63,7 @@ func main() {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"hits":{"hits":[{"fields":{"timestamp":["2026-01-01T00:00:00Z"],"message":["scope-probe fixture record"],"ignored":["must not be returned"]}}]}}`))
+		_, _ = w.Write([]byte(`{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":[{"fields":{"timestamp":["2026-01-01T00:00:00Z"],"message":["scope-probe fixture record"],"ignored":["must not be returned"]}}]}}`))
 	})
 	server := &http.Server{Addr: ":8443", Handler: mux, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
 	log.Fatal(server.ListenAndServeTLS("/tls/tls.crt", "/tls/tls.key"))

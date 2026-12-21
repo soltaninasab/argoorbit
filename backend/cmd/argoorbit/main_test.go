@@ -31,7 +31,7 @@ func TestLogScope(t *testing.T) {
 		if !reflect.DeepEqual(filters, want) {
 			t.Errorf("filters = %v, want %v", filters, want)
 		}
-		w.Write([]byte(`{"hits":{"hits":[{"fields":{"message":["hello"],"private":["sensitive"]}}]}}`))
+		w.Write([]byte(`{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":[{"fields":{"message":["hello"],"private":["sensitive"]}}]}}`))
 	}))
 	defer upstream.Close()
 	s := server{Config{upstream.URL, "logs", "time", "message", "cluster", "namespace", "uid", map[string]Scope{"argocd:api": {"ops", "east", "apps", []string{"uid1"}}}}, upstream.Client(), "proxy-key", "", make(chan struct{}, 1)}
@@ -78,6 +78,66 @@ func TestLogScope(t *testing.T) {
 			}
 			if calls := providerCalls.Load() - before; calls != wantCalls {
 				t.Errorf("provider calls = %d, want %d", calls, wantCalls)
+			}
+		})
+	}
+}
+
+func TestLogProviderResponse(t *testing.T) {
+	const prefix = `{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":`
+	const suffix = `}}`
+	hit := `{"fields":{"time":["2026-01-01T00:00:00Z"],"message":["hello"]}}`
+	hits := func(n int) string {
+		return prefix + "[" + strings.TrimSuffix(strings.Repeat(hit+",", n), ",") + "]" + suffix
+	}
+	for _, tc := range []struct {
+		name, body  string
+		code, count int
+	}{
+		{"empty", prefix + `[]` + suffix, 200, 0},
+		{"one", hits(1), 200, 1},
+		{"limit", hits(maxLogEntries), 200, maxLogEntries},
+		{"too many", hits(maxLogEntries + 1), 502, 0},
+		{"missing hits", `{"timed_out":false,"_shards":{"failed":0}}`, 502, 0},
+		{"missing array", `{"timed_out":false,"_shards":{"failed":0},"hits":{}}`, 502, 0},
+		{"null array", prefix + `null` + suffix, 502, 0},
+		{"null hit", prefix + `[null]` + suffix, 502, 0},
+		{"missing timeout", `{"_shards":{"failed":0},"hits":{"hits":[]}}`, 502, 0},
+		{"timeout", `{"timed_out":true,"_shards":{"failed":0},"hits":{"hits":[]}}`, 502, 0},
+		{"terminated early", `{"timed_out":false,"terminated_early":true,"_shards":{"failed":0},"hits":{"hits":[]}}`, 502, 0},
+		{"missing shard status", `{"timed_out":false,"hits":{"hits":[]}}`, 502, 0},
+		{"failed shard", `{"timed_out":false,"_shards":{"failed":1},"hits":{"hits":[]}}`, 502, 0},
+		{"negative shard count", `{"timed_out":false,"_shards":{"failed":-1},"hits":{"hits":[]}}`, 502, 0},
+		{"wrong field type", prefix + `[{"fields":{"message":42}}]` + suffix, 502, 0},
+		{"malformed", prefix + `[`, 502, 0},
+		{"oversized", prefix + `[]` + suffix + strings.Repeat(" ", maxProviderBytes), 502, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Write([]byte(tc.body))
+			}))
+			defer upstream.Close()
+			s := server{Config{upstream.URL, "logs", "time", "message", "cluster", "namespace", "uid", map[string]Scope{"argocd:api": {"ops", "east", "apps", []string{"uid1"}}}}, upstream.Client(), "proxy-key", "", make(chan struct{}, 1)}
+			r := httptest.NewRequest("GET", "/v1/logs", nil)
+			r.Header.Set("X-ArgoOrbit-Proxy-Key", "proxy-key")
+			r.Header.Set("Argocd-Application-Name", "argocd:api")
+			r.Header.Set("Argocd-Project-Name", "ops")
+			r.Header.Set("Argocd-Target-Cluster-Name", "east")
+			w := httptest.NewRecorder()
+			s.logs(w, r)
+			if w.Code != tc.code {
+				t.Fatalf("status %d, want %d", w.Code, tc.code)
+			}
+			if w.Code == http.StatusOK {
+				var entries []Entry
+				if err := json.Unmarshal(w.Body.Bytes(), &entries); err != nil || entries == nil || len(entries) != tc.count {
+					t.Fatalf("expected %d decoded entries, got %d: %v", tc.count, len(entries), err)
+				}
+			} else if w.Body.String() != "incomplete provider response\n" {
+				t.Errorf("unexpected provider failure body: %q", w.Body.String())
+			}
+			if len(s.slots) != 0 {
+				t.Error("provider slot was not released")
 			}
 		})
 	}
