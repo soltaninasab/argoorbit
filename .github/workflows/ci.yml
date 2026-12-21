@@ -110,3 +110,7 @@ jobs:
           done <<< "$refs"
       - name: Check the copied extension bundle
         run: bash scripts/check-extension-image.sh
+      - name: Scan the backend and extension images
+        run: |
+          docker build --file images/backend.Dockerfile --tag argoorbit-backend:ci .
+          bash scripts/scan-ci-images.sh argoorbit-backend:ci argoorbit-extension:ci
