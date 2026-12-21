@@ -1,0 +1,98 @@
+name: Argo CD fixture
+on:
+  pull_request:
+    paths:
+      - .github/workflows/argocd-fixture.yml
+      - scripts/check-argocd-proxy-fixture.sh
+      - scripts/install-ci-helm.sh
+      - scripts/fixtures/**
+      - charts/argoorbit/**
+      - backend/**
+      - images/backend.Dockerfile
+      - images/backend.Dockerfile.dockerignore
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  host:
+    # Kind runs privileged node containers, so this fixture is for repository branches.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      KIND_EXPERIMENTAL_PROVIDER: docker
+      KIND_CLUSTER: argoorbit-host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Install checksum-pinned Helm
+        run: bash scripts/install-ci-helm.sh
+      - name: Install checksum-pinned Kind and kubectl
+        id: tools
+        run: |
+          bindir=$(mktemp -d "$RUNNER_TEMP/argoorbit-bin.XXXXXXXX")
+          cd "$bindir"
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 60 -o kind \
+            https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 60 -o kubectl \
+            https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl
+          sha256sum --check <<'CHECKSUMS'
+          aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind
+          874d5e72dbb819f43cff16bcd1e4f8bac5b7f2361fe1e55049b0a6c676fb0cbf  kubectl
+          CHECKSUMS
+          chmod +x kind kubectl
+          printf '%s\n' "$bindir" >> "$GITHUB_PATH"
+          printf 'KUBECONFIG=%s\n' "$RUNNER_TEMP/argoorbit-host.kubeconfig" >> "$GITHUB_ENV"
+      - name: Start disposable Kubernetes
+        run: |
+          kind version
+          kind create cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" --wait 120s \
+            --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+          kubectl version --output=json | jq -e '.serverVersion.gitVersion == "v1.35.8"'
+      - name: Install Argo CD and verify its HTTPS API
+        run: |
+          umask 077
+          fixture=$(mktemp -d "$RUNNER_TEMP/argoorbit-host.XXXXXXXX")
+          printf 'ARGOORBIT_HOST_FIXTURE=%s\n' "$fixture" >> "$GITHUB_ENV"
+          cd "$fixture"
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 60 -o install.yaml \
+            https://raw.githubusercontent.com/argoproj/argo-cd/803c55c4f03d8800ec228b9c24dd302c23df2ec1/manifests/install.yaml
+          printf '%s  %s\n' d66136c93d0bb5af563e5dc784dfdf1276e13a2e2dbcd559454c84ebebcfbb04 install.yaml | sha256sum --check
+          # The Docker Official Image serves the same amd64 manifest as the ECR mirror.
+          sed \
+            -e 's|quay.io/argoproj/argocd:v3\.6\.7|quay.io/argoproj/argocd@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910|g' \
+            -e 's|ghcr.io/dexidp/dex:v2\.46\.0|ghcr.io/dexidp/dex@sha256:933fcd3f523338c847b88ef84a7145fb2fcb7b9917f08418612afeaaa2001777|g' \
+            -e 's|public.ecr.aws/docker/library/redis:8\.10\.1-alpine|docker.io/library/redis@sha256:de4d18872bf67ad0bd62224a712263975ca1d53b9b1d0d5d076082e7fa887890|g' \
+            install.yaml > pinned.yaml
+          kubectl create namespace argocd
+          openssl req -x509 -newkey rsa:2048 -noenc -days 1 -subj /CN=localhost \
+            -addext subjectAltName=IP:127.0.0.1,DNS:argocd-server.argocd.svc -keyout tls.key -out tls.crt
+          kubectl -n argocd create secret tls argocd-server-tls --cert=tls.crt --key=tls.key
+          kubectl -n argocd apply --server-side -f pinned.yaml
+          kubectl -n argocd wait --for=condition=Available deployment --all --timeout=300s
+          kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=60s
+          kubectl -n argocd port-forward --address=127.0.0.1 svc/argocd-server 18443:443 > port-forward.log 2>&1 &
+          forward_pid=$!
+          trap 'kill "$forward_pid" 2>/dev/null || true' EXIT
+          curl -fsS --cacert tls.crt --connect-timeout 3 --max-time 10 --retry 8 \
+            --retry-connrefused --retry-max-time 30 https://127.0.0.1:18443/api/version |
+            jq -er '(.Version // .version) | split("+")[0] | select(. == "v3.6.7")'
+      - name: Check Argo CD proxy RBAC and scoped logs
+        run: bash scripts/check-argocd-proxy-fixture.sh
+      - name: Show fixture pod status and warnings on failure
+        if: failure() && steps.tools.outcome == 'success'
+        run: |
+          kubectl --request-timeout=10s -n argocd get pods
+          kubectl --request-timeout=10s -n argocd get events --field-selector type=Warning
+      - name: Remove disposable Kubernetes
+        if: always() && steps.tools.outcome == 'success'
+        run: kind delete cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG"

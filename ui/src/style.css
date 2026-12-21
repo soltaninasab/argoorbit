@@ -1,0 +1,86 @@
+.ao-shell {
+  --ink: #172538;
+  --surface: #fff;
+  --line: #cbd5df;
+  --accent: #116b78;
+  color: var(--ink);
+  background: var(--surface);
+  padding: clamp(16px, 4vw, 48px);
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+  min-height: 60vh;
+}
+.ao-shell header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--accent);
+  font-weight: 700;
+}
+.ao-shell h1 {
+  font-size: clamp(28px, 4vw, 44px);
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+  margin: 28px 0;
+}
+.ao-shell .ao-stats,
+.ao-shell .ao-tools {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 20px 0;
+}
+.ao-shell .ao-stats div {
+  border-left: 3px solid var(--accent);
+  padding: 4px 20px;
+}
+.ao-shell strong {
+  display: block;
+  font-size: 26px;
+}
+.ao-shell label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.ao-shell :is(input, select, button) {
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 8px;
+  font: inherit;
+}
+.ao-shell button {
+  align-self: end;
+  cursor: pointer;
+}
+.ao-shell a {
+  color: var(--accent);
+}
+.ao-shell :focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.ao-shell .ao-scroll {
+  overflow: auto;
+}
+.ao-shell table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+}
+.ao-shell :is(th, td) {
+  border-bottom: 1px solid var(--line);
+  padding: 12px 8px;
+  white-space: nowrap;
+}
+@media (prefers-color-scheme: dark) {
+  .ao-shell {
+    --ink: #e0eaf4;
+    --surface: #152131;
+    --line: #45566a;
+    --accent: #79d8dc;
+  }
+}

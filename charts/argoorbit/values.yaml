@@ -1,0 +1,24 @@
+# Set to an image built from images/backend.Dockerfile and mirrored into your registry.
+image: ghcr.io/a-soltani255/argoorbit-backend:0.1.0-dev.0
+# Number of stateless HTTPS servers.
+replicas: 2
+# Existing ConfigMap containing config.json with explicit application scopes.
+configMap: argoorbit-config
+# Existing Secret containing ARGOORBIT_PROXY_KEY and ELASTIC_API_KEY.
+credentialsSecret: argoorbit-credentials
+# Optional existing Secret containing scoped ownership read tokens.
+ownershipCredentialsSecret: ""
+# Existing kubernetes.io/tls Secret for the Service DNS name.
+tlsSecret: argoorbit-tls
+# Optional existing ConfigMap with a ca.crt PEM bundle for all backend HTTPS clients.
+providerCAConfigMap: ""
+# Existing registry credential references.
+imagePullSecrets: []
+# Namespace and pod labels identifying the allowed Argo CD server clients.
+argoNamespace: argocd
+serverLabels:
+  app.kubernetes.io/name: argocd-server
+# Compute allocation per replica.
+resources:
+  requests: {cpu: 25m, memory: 32Mi}
+  limits: {cpu: 500m, memory: 128Mi}

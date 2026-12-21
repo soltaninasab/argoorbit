@@ -1,0 +1,21 @@
+# Merge these entries with the existing server volume, mount and init container lists.
+server:
+  volumes:
+    - name: argoorbit
+      emptyDir: {}
+  volumeMounts:
+    - name: argoorbit
+      mountPath: /tmp/extensions/argoorbit
+      readOnly: true
+  initContainers:
+    - name: argoorbit-extension
+      image: registry.example.com/argoorbit-extension:0.1.0-dev.0
+      securityContext:
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - name: argoorbit
+          mountPath: /target

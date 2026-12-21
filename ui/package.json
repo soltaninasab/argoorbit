@@ -1,0 +1,19 @@
+{
+  "name": "argoorbit-extension",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/extension.tsx --bundle --loader:.css=text --outfile=dist/extension-argoorbit.js",
+    "test": "node --test test/*.test.mjs",
+    "dev": "npm run build && node preview/server.mjs",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/react": "19.3.3",
+    "esbuild": "0.28.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2"
+  }
+}
