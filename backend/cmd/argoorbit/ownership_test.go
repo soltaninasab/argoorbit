@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -274,5 +275,66 @@ func TestDeploymentOwnedLogScope(t *testing.T) {
 				t.Errorf("unexpected record disclosure or absence: %s", w.Body.String())
 			}
 		})
+	}
+}
+
+func TestOwnershipRejectsSharedClusterIdentity(t *testing.T) {
+	t.Setenv("ARGOORBIT_ARGOCD_READ_TOKEN", "argo-token")
+	t.Setenv("ARGOORBIT_KUBE_TOKEN_EAST", "east-token")
+	t.Setenv("ARGOORBIT_KUBE_TOKEN_WEST", "west-token")
+	for _, tc := range []struct {
+		name, uid, tokenEnv string
+	}{
+		{"duplicate immutable identity", "east-uid", "ARGOORBIT_KUBE_TOKEN_WEST"},
+		{"shared credential variable", "west-uid", "ARGOORBIT_KUBE_TOKEN_EAST"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Config{
+				ArgoCDURL: "https://argocd.example.invalid", ArgoCDNamespace: "argocd",
+				Clusters: map[string]Cluster{
+					"east": {Server: "https://east.example.invalid", UID: "east-uid", TokenEnv: "ARGOORBIT_KUBE_TOKEN_EAST"},
+					"west": {Server: "https://west.example.invalid", UID: tc.uid, TokenEnv: tc.tokenEnv},
+				},
+				Applications: map[string]Scope{
+					"argocd:api":   {Project: "ops", Cluster: "east", Namespace: "apps", ApplicationUID: "app-uid", ClusterUID: "east-uid", PodUIDs: []string{"uid1"}},
+					"argocd:other": {Project: "ops", Cluster: "west", Namespace: "apps", ApplicationUID: "other-uid", ClusterUID: tc.uid, PodUIDs: []string{"uid2"}},
+				},
+			}
+			if _, err := newOwnershipResolver(c, &http.Client{}); err == nil {
+				t.Fatal("distinct endpoints shared identity or token variable")
+			}
+		})
+	}
+}
+
+func TestOwnershipCancellation(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(500)
+	}))
+	defer upstream.Close()
+	s := testLogServer(upstream)
+	s.config.ArgoCDURL = upstream.URL
+	s.config.ArgoCDNamespace = "argocd"
+	s.config.Clusters = map[string]Cluster{"east": {Server: upstream.URL, UID: "cluster-uid", TokenEnv: "ARGOORBIT_KUBE_TOKEN_EAST"}}
+	t.Setenv("ARGOORBIT_ARGOCD_READ_TOKEN", "argo-token")
+	t.Setenv("ARGOORBIT_KUBE_TOKEN_EAST", "kube-token")
+	resolver, err := newOwnershipResolver(s.config, s.client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.verifyOwnership = resolver.verify
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/v1/logs", nil).WithContext(ctx)
+	r.Header.Set("X-ArgoOrbit-Proxy-Key", "proxy-key")
+	r.Header.Set("Argocd-Application-Name", "argocd:api")
+	r.Header.Set("Argocd-Project-Name", "ops")
+	r.Header.Set("Argocd-Target-Cluster-Name", "east")
+	s.logs(w, r)
+	if w.Code != 403 || calls.Load() != 0 || len(s.slots) != 0 {
+		t.Fatalf("canceled request: status=%d calls=%d slots=%d", w.Code, calls.Load(), len(s.slots))
 	}
 }

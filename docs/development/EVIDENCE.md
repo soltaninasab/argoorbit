@@ -144,6 +144,13 @@ The log view previously keyed local state to the Application namespace/name/proj
 - **PASS** for the three standalone preview-browser tests with installed Edge 159.0.4402.55, including both inventory themes and the new log identity regression. The test drives the actual registered component with fixture props, verifies that a new UID clears the previous result, changes the destination during a pending request, observes the failed/aborted request, and verifies that the late response is absent. A missing UID disables search. The final targeted browser test passed after the unavailable-state wording adjustment. Existing screenshot files were preserved.
 - **BLOCKED** for full G05. The preview hosts React and mocked APIs; it does not prove real Argo CD resource-tab lifecycle, root/subpath behavior or accessibility. [Upstream extension contract](https://argo-cd.readthedocs.io/en/stable/developer-guide/extensions/ui-extensions/#resource-tab-extensions) · [Pinned host models](https://github.com/argoproj/argo-cd/blob/803c55c4f03d8800ec228b9c24dd302c23df2ec1/ui/src/app/shared/models.ts)
 
+## 2026-12-21 M2-02 cluster grant collision and cancellation
+
+During the scoped review, distinct granted HTTPS endpoints sharing a cluster UID would select the same immutable collector filter. The backend now rejects that ambiguous configuration, including reuse of a reader-token environment variable across distinct endpoints. This addresses configured collisions; unique trusted collector attribution, including cloned clusters outside the grant set, remains an operator prerequisite.
+
+- **PASS** for local Go 1.25.5 Windows amd64 tests, vet and build. Two new configuration collision cases reject the distinct-endpoint configurations and the canceled-context regression observed HTTP 403, zero authority/provider requests and slot release. Git diff --check passed.
+- Hosted validation is pending. Multi-cluster deployment and collector qualification remain open.
+
 ## Qualification gaps
 
 | Gate | State and remaining evidence |

@@ -56,6 +56,8 @@ func newOwnershipResolver(c Config, client *http.Client) (*ownershipResolver, er
 	if resolver.argoToken == "" {
 		return nil, errors.New("missing Argo CD ownership read token")
 	}
+	serversByUID := map[string]string{}
+	serversByToken := map[string]string{}
 	for app, scope := range c.Applications {
 		namespace, name, found := strings.Cut(app, ":")
 		cluster, clusterFound := c.Clusters[scope.Cluster]
@@ -66,6 +68,14 @@ func newOwnershipResolver(c Config, client *http.Client) (*ownershipResolver, er
 			!tokenEnvName.MatchString(cluster.TokenEnv) || len(scope.PodUIDs) == 0 || len(scope.PodUIDs) > maxGrantedPods {
 			return nil, errors.New("incomplete authoritative application grant")
 		}
+		if server, exists := serversByUID[cluster.UID]; exists && server != cluster.Server {
+			return nil, errors.New("cluster UID is shared by distinct authority endpoints")
+		}
+		if server, exists := serversByToken[cluster.TokenEnv]; exists && server != cluster.Server {
+			return nil, errors.New("Kubernetes read token is shared by distinct authority endpoints")
+		}
+		serversByUID[cluster.UID] = cluster.Server
+		serversByToken[cluster.TokenEnv] = cluster.Server
 		seen := map[string]bool{}
 		for _, uid := range scope.PodUIDs {
 			if !identity.MatchString(uid) || seen[uid] {
