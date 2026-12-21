@@ -18,6 +18,8 @@
 
 - Implemented the first direct Pod resolver increment: immutable grant validation, scoped live Argo CD and Kubernetes ownership reads before and after the provider request, exact cluster UID filtering, and denied controller-owned Pods pending owner-chain support. Local TLS authority regression tests, configuration tests, Go build/vet, Helm and shell/manifest lint passed. Hosted fixture, Go race, image, history and Helm checks passed at c864e80. [Evidence](EVIDENCE.md#2026-12-21-m2-02-direct-pod-resolver)
 
+- Advanced M5-01 independently. The log view keys local state to the Application UID, project and named destination, disables unavailable identity contexts, and aborts old requests on scope changes. Locked build, registration and three local preview-browser tests passed. Real-host browser qualification remains open. [Evidence](EVIDENCE.md#2026-12-21-m5-01-log-view-identity)
+
 ## Open work and blockers
 
 - The owner approved current Pod ownership only and scoped authoritative read access on 2026-12-21. M2-02 now has direct Pod host evidence. The bounded Deployment owner path passed local and hosted tests at 191bcf3. The expanded fixture verified dedicated log entitlement, authority revocation/restoration, tracking reassignment/restoration, and recreated Application with unchanged Pod UIDs. It failed with HTTP 502 immediately after the deliberate regrant rollout. A bounded provider-count-checked rollout retry is pending hosted validation. Collector and broader compatibility qualification remain open. [Accepted ADR](../architecture/adr/0002-authoritative-log-ownership.md)

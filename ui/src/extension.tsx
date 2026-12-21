@@ -9,8 +9,11 @@ type Resource = {
   health?: { status?: string };
 };
 type Application = {
-  metadata: { name: string; namespace: string };
-  spec: { project: string; destination: { name?: string; server?: string } };
+  metadata: { name: string; namespace: string; uid?: string };
+  spec: {
+    project: string;
+    destination: { name?: string; server?: string; namespace?: string };
+  };
   status?: {
     health?: { status?: string };
     sync?: { status?: string };
@@ -226,13 +229,39 @@ function Inventory() {
     </Shell>
   );
 }
+function ApplicationLogs({ application }: { application: Application }) {
+  const { name, namespace, uid } = application.metadata;
+  const { project, destination } = application.spec;
+  if (
+    !uid || !name || !namespace || !project || !destination.name ||
+    destination.server || !destination.namespace
+  ) {
+    return (
+      <section>
+        <h2>Historical logs</h2>
+        <p role="status">
+          Historical logs require a current Application identity, named cluster,
+          and destination namespace.
+        </p>
+      </section>
+    );
+  }
+  // The host can reuse this component for a new Application or destination.
+  // Recreate the log view, including its request cancellation and local state.
+  const key = JSON.stringify([
+    namespace, name, uid, project, destination.name, destination.namespace,
+  ]);
+  return <Logs key={key} app={namespace + ":" + name} project={project} />;
+}
+
 function Inspector({ resource, tree, application }: Props) {
   const rows =
     resource.kind === "Application"
       ? (tree?.nodes ?? [])
       : (resource.metadata.ownerReferences ?? []);
   return (
-    <Shell title={resource.metadata.name}>{resource.kind === "Application" && <Logs key={[application.metadata.namespace, application.metadata.name, application.spec.project].join(":")} app={[application.metadata.namespace,application.metadata.name].join(":")} project={application.spec.project}/>}
+    <Shell title={resource.metadata.name}>
+      {resource.kind === "Application" && <ApplicationLogs application={application} />}
       <p>
         {resource.kind} · {resource.metadata.namespace ?? "Cluster scope"}
       </p>
@@ -258,4 +287,3 @@ extensionsAPI.registerSystemLevelExtension(
   "fa-satellite",
 );
 extensionsAPI.registerResourceExtension(Inspector, "**", "**", "ArgoOrbit");
-
