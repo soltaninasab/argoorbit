@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +23,7 @@ func TestLogScope(t *testing.T) {
 		}
 		filters := body["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)
 		want := []any{
-			map[string]any{"term": map[string]any{"cluster": "east"}},
+			map[string]any{"term": map[string]any{"cluster": "cluster-uid"}},
 			map[string]any{"term": map[string]any{"namespace": "apps"}},
 			map[string]any{"terms": map[string]any{"uid": []any{"uid1"}}},
 			map[string]any{"range": map[string]any{"time": map[string]any{"gte": "now-1h", "lte": "now"}}},
@@ -34,7 +35,7 @@ func TestLogScope(t *testing.T) {
 		w.Write([]byte(`{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":[{"fields":{"message":["hello"],"private":["sensitive"]}}]}}`))
 	}))
 	defer upstream.Close()
-	s := server{Config{upstream.URL, "logs", "time", "message", "cluster", "namespace", "uid", map[string]Scope{"argocd:api": {"ops", "east", "apps", []string{"uid1"}}}}, upstream.Client(), "proxy-key", "", make(chan struct{}, 1)}
+	s := testLogServer(upstream)
 	for _, tc := range []struct {
 		name, header string
 		values       []string
@@ -117,7 +118,7 @@ func TestLogProviderResponse(t *testing.T) {
 				w.Write([]byte(tc.body))
 			}))
 			defer upstream.Close()
-			s := server{Config{upstream.URL, "logs", "time", "message", "cluster", "namespace", "uid", map[string]Scope{"argocd:api": {"ops", "east", "apps", []string{"uid1"}}}}, upstream.Client(), "proxy-key", "", make(chan struct{}, 1)}
+			s := testLogServer(upstream)
 			r := httptest.NewRequest("GET", "/v1/logs", nil)
 			r.Header.Set("X-ArgoOrbit-Proxy-Key", "proxy-key")
 			r.Header.Set("Argocd-Application-Name", "argocd:api")
@@ -140,5 +141,20 @@ func TestLogProviderResponse(t *testing.T) {
 				t.Error("provider slot was not released")
 			}
 		})
+	}
+}
+
+func testLogServer(upstream *httptest.Server) server {
+	return server{
+		config: Config{
+			Endpoint: upstream.URL, Index: "logs", TimeField: "time", MessageField: "message",
+			ClusterField: "cluster", NamespaceField: "namespace", PodUIDField: "uid",
+			Applications: map[string]Scope{"argocd:api": {
+				Project: "ops", Cluster: "east", Namespace: "apps", ClusterUID: "cluster-uid",
+				ApplicationUID: "app-uid", PodUIDs: []string{"uid1"},
+			}},
+		},
+		client: upstream.Client(), token: "proxy-key", slots: make(chan struct{}, 1),
+		verifyOwnership: func(context.Context, string, Scope) bool { return true },
 	}
 }

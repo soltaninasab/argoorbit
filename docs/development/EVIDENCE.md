@@ -115,6 +115,15 @@ The owner approved current ownership only and scoped authoritative read access. 
 - **PASS** for expanded authority prerequisites at `bddc40e`. The fixture distinguished a recreated same-name Application by current UID. The Argo CD cluster lookup resolved `in-cluster` to the expected server. A separate Kubernetes service account had exact `get` access to the named Pod and `kube-system` namespace, matched both UIDs, and received 403 for unrelated Pod/Secret lists and namespace reads. The ownership checks made no additional provider calls. All source, image, history and Helm checks passed on the same revision. [Expanded fixture](https://github.com/soltaninasab/argoorbit/actions/runs/50785600602/job/156722825595) · [Other PR checks](https://github.com/soltaninasab/argoorbit/actions/runs/50785600578)
 - This verifies the APIs, scoped credentials, and identity signals in the synthetic single-cluster environment. The product still needs the resolver wired into log authorization, including current resource tracking/owner-chain validation, immutable endpoint binding, and denial before provider access on any mismatch or unavailable authority.
 
+## 2026-12-21 M2-02 direct Pod resolver
+
+Starting revision 9d460d8 had a clean worktree and both hosted workflows passed. The direct ownership increment updates the log handler and grant configuration, charts, fixtures and migration documentation.
+
+- **PASS** for scoped G01/G02/G03/G04 on Windows amd64 with Go 1.25.5. In backend, run gofmt -l ., go test -count=1 -v ./..., go vet ./..., and go build -o <scratch>/argoorbit.exe ./.... All 12 header/authorization, 17 provider response, 26 live-authority simulation, and 13 configuration cases passed. The tests assert exact immutable cluster filtering, scoped credentials, zero provider calls for pre-query denials, and suppression of the provider record if ownership changes during the query.
+- **PASS** for scoped G06 using Helm 3.22.2 strict lint and template with ownershipCredentialsSecret=ownership-read and providerCAConfigMap=backend-ca, and KubeLinter 0.8.3 on that render. ShellCheck -x passed for the three fixture scripts. Go vet passed for scripts/fixtures/log-provider.go. Git diff --check passed.
+- **PASS** for scoped G13 source review. The log path fails closed on missing authorities, validates exact identity and self-referencing tracking, reads only operator-configured TLS origins without redirects, bounds response bytes and verification time, uses dedicated tokens, and verifies again before returning records. The query requires collector-attributed immutable cluster UIDs. The operator must control tracking configuration and mutation privileges. Separate authority reads cannot establish an atomic snapshot across the search. No live infrastructure was used for local validation.
+- Hosted Go race, packaged backend, and real Argo CD ownership fixture results are pending. Full G04 remains open for controller-owned Pods, entitlement, and broader qualification.
+
 ## Qualification gaps
 
 | Gate | State and remaining evidence |

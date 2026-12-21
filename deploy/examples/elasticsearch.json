@@ -3,18 +3,29 @@
   "Index": "logs-kubernetes-*",
   "TimeField": "@timestamp",
   "MessageField": "message",
-  "ClusterField": "orchestrator.cluster.name",
+  "ClusterField": "kubernetes.cluster.uid",
   "NamespaceField": "kubernetes.namespace",
   "PodUIDField": "kubernetes.pod.uid",
+  "ArgoCDURL": "https://argocd-server.argocd.svc",
+  "ArgoCDNamespace": "argocd",
+  "ArgoCDInstallationID": "",
+  "Clusters": {
+    "east": {
+      "Server": "https://kubernetes.example.invalid",
+      "UID": "replace-with-kube-system-namespace-uid",
+      "TokenEnv": "ARGOORBIT_KUBE_TOKEN_EAST"
+    }
+  },
   "Applications": {
     "argocd:payments": {
       "Project": "finance",
       "Cluster": "east",
       "Namespace": "payments",
+      "ApplicationUID": "replace-with-application-uid",
+      "ClusterUID": "replace-with-kube-system-namespace-uid",
       "PodUIDs": [
         "replace-with-observed-pod-uid"
       ]
     }
   }
 }
-

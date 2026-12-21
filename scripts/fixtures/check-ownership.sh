@@ -1,8 +1,9 @@
+# shellcheck shell=bash
 # Sourced by the disposable proxy fixture. No production credentials are used.
 
 check_ownership_fixture() {
-  local base=$1 version_route=$2
-  local -a client=("${@:3}")
+  local repo_root=$1 base=$2 version_route=$3
+  local -a client=("${@:4}")
   local revision reader app_uid pod_uid cluster_uid denied_app denied_tree denied_extension
   local repo_url=https://fixture-log-provider.argocd.svc/repo/fixture.git
   revision=$(git -C ownership-source rev-parse HEAD)
@@ -60,14 +61,31 @@ YAML
   test "$denied_tree" = 403
   test "$denied_extension" = 401
   check_live_identity "$pod_uid" "$cluster_uid"
+  install_log_backend "$repo_root" "$app_uid" "$pod_uid" "$cluster_uid" "$reader"
+  printf 'Scoped ownership API returned the current Application and managed Pod UIDs; independent kube-system UID was available\n'
+}
+
+check_ownership_churn() {
+  local viewer=$1 log_route=$2 base=$3 old_app old_pod current
+  local -a client=("${@:4}")
+  old_app=$(kubectl -n argocd get application fixture-ownership -o jsonpath='{.metadata.uid}')
+  old_pod=$(kubectl -n default get pod ownership-fixture-pod -o jsonpath='{.metadata.uid}')
+  kubectl -n default delete pod ownership-fixture-pod --wait=true --timeout=60s
+  test "$(proxy_request "$viewer" fixture-ownership "$log_route" --output /dev/null --write-out '%{http_code}')" = 403
+  test "$(provider_count)" = 1
+  current=$(kubectl -n default get pod ownership-fixture-pod --ignore-not-found -o jsonpath='{.metadata.uid}')
+  test "$current" != "$old_pod"
+  printf 'Deleted or replaced Pod UID was denied without provider access
+'
   kubectl -n argocd delete application fixture-ownership --wait=true --timeout=30s
   kubectl -n argocd create -f ownership-application.yaml
-  "${client[@]}" --fail --oauth2-bearer "$reader" \
+  "${client[@]}" --fail --oauth2-bearer "$(mint_token fixture-ownership-reader)" \
     "$base/api/v1/applications/fixture-ownership?appNamespace=argocd" |
-    jq -e --arg old "$app_uid" '.metadata.uid != $old and (.metadata.uid | length > 0) and .metadata.name == "fixture-ownership"' >/dev/null
-  printf 'Recreated Application was distinguishable by its current UID\n'
+    jq -e --arg old "$old_app" '.metadata.uid != $old and (.metadata.uid | length > 0) and .metadata.name == "fixture-ownership"' >/dev/null
+  test "$(proxy_request "$viewer" fixture-ownership "$log_route" --output /dev/null --write-out '%{http_code}')" = 403
   test "$(provider_count)" = 1
-  printf 'Scoped ownership API returned the current Application and managed Pod UIDs; independent kube-system UID was available\n'
+  printf 'Recreated Application was denied without provider access
+'
 }
 
 check_live_identity() {
@@ -79,11 +97,12 @@ check_live_identity() {
   kubectl create clusterrole fixture-cluster-id-read --verb=get --resource=namespaces --resource-name=kube-system
   kubectl create clusterrolebinding fixture-cluster-id-read --clusterrole=fixture-cluster-id-read --serviceaccount=default:fixture-owner-read
   token=$(kubectl -n default create token fixture-owner-read --duration=10m)
+  printf '%s' "$token" > kube-read.token
   server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
   kubectl config view --raw --minify --flatten -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 --decode > fixture-kube-ca.crt
   kube_client=(curl --silent --show-error --connect-timeout 3 --max-time 10 --cacert fixture-kube-ca.crt --oauth2-bearer "$token")
   "${kube_client[@]}" --fail "$server/api/v1/namespaces/default/pods/ownership-fixture-pod" |
-    jq -e --arg uid "$pod_uid" '.metadata.uid == $uid and .metadata.deletionTimestamp == null' >/dev/null
+    jq -e --arg uid "$pod_uid" '.metadata.uid == $uid and .metadata.deletionTimestamp == null and .metadata.annotations["argocd.argoproj.io/tracking-id"] == "fixture-ownership:/Pod:default/ownership-fixture-pod" and (.metadata.ownerReferences // [] | length) == 0' >/dev/null
   "${kube_client[@]}" --fail "$server/api/v1/namespaces/kube-system" |
     jq -e --arg uid "$cluster_uid" '.metadata.uid == $uid' >/dev/null
   for path in /api/v1/namespaces/default/pods /api/v1/namespaces/default/secrets /api/v1/namespaces/default; do

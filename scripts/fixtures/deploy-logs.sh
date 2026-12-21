@@ -1,9 +1,9 @@
+# shellcheck shell=bash
 # Sourced by check-argocd-proxy-fixture.sh after it verifies the cluster.
 
 deploy_log_fixture() {
   local repo_root=$1
   local app
-  local -a packages
 
   mkdir -p provider-image chart
   create_ownership_repository
@@ -31,20 +31,6 @@ DOCKERFILE
   kubectl -n argocd create secret generic fixture-provider-credentials --from-file=ELASTIC_API_KEY=elastic.key
   jq -n --rawfile key proxy.key '{stringData:{"argoorbit.fixture.proxy":$key}}' |
     kubectl -n argocd patch secret argocd-secret --type merge --patch-file /dev/stdin
-  kubectl -n argocd create configmap argoorbit-provider-ca --from-file=ca.crt=fixture-log-provider.crt
-
-  jq -n '
-    def grant($project; $cluster):
-      {Project:$project,Cluster:$cluster,Namespace:"default",PodUIDs:["fixture-pod"]};
-    {Endpoint:"https://fixture-log-provider.argocd.svc",Index:"fixture-logs",TimeField:"timestamp",
-     MessageField:"message",ClusterField:"cluster",NamespaceField:"namespace",PodUIDField:"pod_uid",
-     Applications:{"argocd:fixture-visible":grant("default"; "in-cluster"),
-       "argocd:fixture-hidden":grant("default"; "in-cluster"),
-       "argocd:fixture-url":grant("default"; "in-cluster"),
-       "argocd:fixture-wrong-cluster":grant("default"; "another-cluster"),
-       "argocd:fixture-wrong-project":grant("another-project"; "in-cluster")}}' > config.json
-  kubectl -n argocd create configmap argoorbit-config --from-file=config.json
-
   kubectl -n argocd apply -f - <<'YAML'
 apiVersion: apps/v1
 kind: Deployment
@@ -90,13 +76,44 @@ spec:
   ports: [{name: https, port: 443, targetPort: 8443}]
 YAML
   kubectl -n argocd rollout status deployment/fixture-log-provider --timeout=90s
+}
+
+install_log_backend() {
+  local repo_root=$1 app_uid=$2 pod_uid=$3 cluster_uid=$4 reader=$5
+  cat fixture-log-provider.crt tls.crt fixture-kube-ca.crt > backend-ca.crt
+  kubectl -n argocd create configmap argoorbit-provider-ca --from-file=ca.crt=backend-ca.crt
+  printf '%s' "$reader" > argo-read.token
+  kubectl -n argocd create secret generic ownership-read \
+    --from-file=ARGOORBIT_ARGOCD_READ_TOKEN=argo-read.token \
+    --from-file=ARGOORBIT_KUBE_TOKEN_IN_CLUSTER=kube-read.token
+  kubectl -n argocd set env deployment/fixture-log-provider \
+    "FIXTURE_POD_UID=$pod_uid" "FIXTURE_CLUSTER_UID=$cluster_uid"
+  kubectl -n argocd rollout status deployment/fixture-log-provider --timeout=90s
+
+  jq -n --arg app "$app_uid" --arg pod "$pod_uid" --arg cluster "$cluster_uid" '
+    def grant($project; $alias):
+      {Project:$project,Cluster:$alias,Namespace:"default",ApplicationUID:$app,ClusterUID:$cluster,PodUIDs:[$pod]};
+    def destination:
+      {Server:"https://kubernetes.default.svc",UID:$cluster,TokenEnv:"ARGOORBIT_KUBE_TOKEN_IN_CLUSTER"};
+    {Endpoint:"https://fixture-log-provider.argocd.svc",Index:"fixture-logs",TimeField:"timestamp",
+     MessageField:"message",ClusterField:"cluster",NamespaceField:"namespace",PodUIDField:"pod_uid",
+     ArgoCDURL:"https://argocd-server.argocd.svc",ArgoCDNamespace:"argocd",
+     Clusters:{"in-cluster":destination,"another-cluster":destination},
+     Applications:{"argocd:fixture-ownership":grant("default"; "in-cluster"),
+       "argocd:fixture-visible":grant("default"; "in-cluster"),
+       "argocd:fixture-hidden":grant("default"; "in-cluster"),
+       "argocd:fixture-url":grant("default"; "in-cluster"),
+       "argocd:fixture-wrong-cluster":grant("default"; "another-cluster"),
+       "argocd:fixture-wrong-project":grant("another-project"; "in-cluster")}}' > config.json
+  kubectl -n argocd create configmap argoorbit-config --from-file=config.json
   helm package "$repo_root/charts/argoorbit" --destination chart
   packages=(chart/*.tgz)
   test "${#packages[@]}" -eq 1
   sha256sum "${packages[0]}"
   helm install argoorbit-logs "${packages[0]}" --namespace argocd --wait --timeout 90s \
     --set-string image=argoorbit-backend:ci --set replicas=1 \
-    --set-string tlsSecret=argoorbit-logs-tls --set-string providerCAConfigMap=argoorbit-provider-ca
+    --set-string tlsSecret=argoorbit-logs-tls --set-string providerCAConfigMap=argoorbit-provider-ca \
+    --set-string ownershipCredentialsSecret=ownership-read
 }
 
 create_ownership_repository() {

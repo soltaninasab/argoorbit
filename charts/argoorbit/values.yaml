@@ -6,9 +6,11 @@ replicas: 2
 configMap: argoorbit-config
 # Existing Secret containing ARGOORBIT_PROXY_KEY and ELASTIC_API_KEY.
 credentialsSecret: argoorbit-credentials
+# Optional existing Secret containing scoped ownership read tokens.
+ownershipCredentialsSecret: ""
 # Existing kubernetes.io/tls Secret for the Service DNS name.
 tlsSecret: argoorbit-tls
-# Optional existing ConfigMap with a ca.crt PEM bundle for the Elasticsearch client.
+# Optional existing ConfigMap with a ca.crt PEM bundle for all backend HTTPS clients.
 providerCAConfigMap: ""
 # Existing registry credential references.
 imagePullSecrets: []

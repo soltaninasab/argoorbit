@@ -10,15 +10,16 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"time"
 )
 
 const expectedQuery = `{
   "query":{"bool":{"filter":[
-    {"term":{"cluster":"in-cluster"}},
+    {"term":{"cluster":"CLUSTER_UID"}},
     {"term":{"namespace":"default"}},
-    {"terms":{"pod_uid":["fixture-pod"]}},
+    {"terms":{"pod_uid":["POD_UID"]}},
     {"range":{"timestamp":{"gte":"now-1h","lte":"now"}}},
     {"match_phrase":{"message":"scope-probe"}}
   ]}},
@@ -39,7 +40,7 @@ func main() {
 		log.Fatal("missing fixture API key")
 	}
 	var expected any
-	if err := json.Unmarshal([]byte(expectedQuery), &expected); err != nil {
+	if err := json.Unmarshal([]byte(strings.NewReplacer("CLUSTER_UID", os.Getenv("FIXTURE_CLUSTER_UID"), "POD_UID", os.Getenv("FIXTURE_POD_UID")).Replace(expectedQuery)), &expected); err != nil {
 		log.Fatal(err)
 	}
 	var calls atomic.Uint64

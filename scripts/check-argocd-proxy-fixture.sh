@@ -19,6 +19,7 @@ kubectl -n argocd patch configmap argocd-cmd-params-cm --type merge \
   --patch '{"data":{"server.enable.proxy.extension":"true"}}'
 kubectl -n argocd patch configmap argocd-cm --type merge --patch-file /dev/stdin <<'YAML'
 data:
+  application.resourceTrackingMethod: annotation
   accounts.fixture-viewer: apiKey
   accounts.fixture-no-invoke: apiKey
   accounts.fixture-ownership-reader: apiKey
@@ -37,6 +38,7 @@ data:
   policy.default: role:fixture-empty
   policy.csv: |
     p, fixture-viewer, applications, get, default/fixture-visible, allow
+    p, fixture-viewer, applications, get, default/fixture-ownership, allow
     p, fixture-viewer, applications, get, default/fixture-url, allow
     p, fixture-viewer, applications, get, default/fixture-wrong-cluster, allow
     p, fixture-viewer, applications, get, default/fixture-wrong-project, allow
@@ -93,11 +95,7 @@ done
 
 kubectl -n argocd port-forward --address=127.0.0.1 svc/argocd-server 18443:443 > proxy-port-forward.log 2>&1 &
 forward_pid=$!
-kubectl -n argocd port-forward --address=127.0.0.1 svc/fixture-log-provider 19443:443 > provider-port-forward.log 2>&1 &
-provider_pid=$!
-kubectl -n argocd port-forward --address=127.0.0.1 svc/argoorbit-logs 20443:443 > logs-port-forward.log 2>&1 &
-logs_pid=$!
-trap 'kill "$forward_pid" "$provider_pid" "$logs_pid" 2>/dev/null || true' EXIT
+trap 'kill "$forward_pid" "${provider_pid:-}" "${logs_pid:-}" 2>/dev/null || true' EXIT
 base=https://127.0.0.1:18443
 client=(curl --silent --show-error --cacert tls.crt --connect-timeout 3 --max-time 10)
 admin_password=$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 --decode)
@@ -108,7 +106,7 @@ unset admin_password
 
 mint_token() {
   "${client[@]}" --fail --oauth2-bearer "$admin_token" -H 'Content-Type: application/json' \
-    --data '{"expiresIn":120}' "$base/api/v1/account/$1/token" | jq -er .token
+    --data '{"expiresIn":600}' "$base/api/v1/account/$1/token" | jq -er .token
 }
 viewer=$(mint_token fixture-viewer)
 no_invoke=$(mint_token fixture-no-invoke)
@@ -137,9 +135,17 @@ provider_count() {
     https://fixture-log-provider.argocd.svc:19443/fixture-count
 }
 
+# shellcheck source=scripts/fixtures/check-ownership.sh
+source "$repo_root/scripts/fixtures/check-ownership.sh"
+check_ownership_fixture "$repo_root" "$base" "$version_route" "${client[@]}"
+
+kubectl -n argocd port-forward --address=127.0.0.1 svc/fixture-log-provider 19443:443 > provider-port-forward.log 2>&1 &
+provider_pid=$!
+kubectl -n argocd port-forward --address=127.0.0.1 svc/argoorbit-logs 20443:443 > logs-port-forward.log 2>&1 &
+logs_pid=$!
 log_route='argoorbit-log-fixture/v1/logs?q=scope-probe'
 test "$(provider_count)" = 0
-proxy_request "$viewer" fixture-visible "$log_route" --fail |
+proxy_request "$viewer" fixture-ownership "$log_route" --fail |
   jq -e '. == [{time:["2026-01-01T00:00:00Z"],message:["scope-probe fixture record"]}]' > /dev/null
 test "$(provider_count)" = 1
 printf 'Scoped log request returned one projected fixture record\n'
@@ -164,7 +170,5 @@ test "$(provider_count)" = 1
 printf 'Denied requests made zero additional provider calls\n'
 check_log_ingress
 
-# shellcheck source=scripts/fixtures/check-ownership.sh
-source "$repo_root/scripts/fixtures/check-ownership.sh"
-check_ownership_fixture "$base" "$version_route" "${client[@]}"
+check_ownership_churn "$viewer" "$log_route" "$base" "${client[@]}"
 unset admin_token

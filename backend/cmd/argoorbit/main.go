@@ -23,17 +23,21 @@ import (
 // from granting access to the next workload deployed under the same name.
 type Scope struct {
 	Project, Cluster, Namespace string
+	ApplicationUID, ClusterUID  string
 	PodUIDs                     []string
 }
 type Config struct {
 	Endpoint, Index, TimeField, MessageField, ClusterField, NamespaceField, PodUIDField string
 	Applications                                                                        map[string]Scope
+	ArgoCDURL, ArgoCDNamespace, ArgoCDInstallationID                                    string
+	Clusters                                                                            map[string]Cluster
 }
 type server struct {
-	config        Config
-	client        *http.Client
-	token, apiKey string
-	slots         chan struct{}
+	config          Config
+	client          *http.Client
+	token, apiKey   string
+	slots           chan struct{}
+	verifyOwnership func(context.Context, string, Scope) bool
 }
 type Entry struct {
 	Time    []string `json:"time"`
@@ -60,7 +64,8 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := s.config
-	scope, ok := c.Applications[singleHeader(r.Header, "Argocd-Application-Name")]
+	app := singleHeader(r.Header, "Argocd-Application-Name")
+	scope, ok := c.Applications[app]
 	// Static scopes apply only to named destinations. A server URL cannot
 	// establish the cluster name, even when both destination headers arrive.
 	if !ok || len(r.Header.Values("Argocd-Target-Cluster-URL")) != 0 ||
@@ -81,13 +86,19 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "busy", 429)
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if s.verifyOwnership == nil || !s.verifyOwnership(ctx, app, scope) {
+		http.Error(w, "forbidden", 403)
+		return
+	}
 	type M = map[string]any
-	filters := []M{{"term": M{c.ClusterField: scope.Cluster}}, {"term": M{c.NamespaceField: scope.Namespace}}, {"terms": M{c.PodUIDField: scope.PodUIDs}}, {"range": M{c.TimeField: M{"gte": "now-1h", "lte": "now"}}}}
+	filters := []M{{"term": M{c.ClusterField: scope.ClusterUID}}, {"term": M{c.NamespaceField: scope.Namespace}}, {"terms": M{c.PodUIDField: scope.PodUIDs}}, {"range": M{c.TimeField: M{"gte": "now-1h", "lte": "now"}}}}
 	if term != "" {
 		filters = append(filters, M{"match_phrase": M{c.MessageField: term}})
 	}
 	body, _ := json.Marshal(M{"query": M{"bool": M{"filter": filters}}, "_source": false, "fields": []string{c.TimeField, c.MessageField}, "size": maxLogEntries, "sort": []M{{c.TimeField: "desc"}}, "timeout": "5s", "track_total_hits": false})
-	req, err := http.NewRequestWithContext(r.Context(), "POST", strings.TrimRight(c.Endpoint, "/")+"/"+c.Index+"/_search", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(c.Endpoint, "/")+"/"+c.Index+"/_search", bytes.NewReader(body))
 	if err != nil {
 		http.Error(w, "invalid provider configuration", 503)
 		return
@@ -130,6 +141,10 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 		}
 		entries = append(entries, Entry{hit.Fields[c.TimeField], hit.Fields[c.MessageField]})
 	}
+	if !s.verifyOwnership(ctx, app, scope) {
+		http.Error(w, "forbidden", 403)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(entries)
 }
@@ -151,16 +166,16 @@ func run() error {
 			return errors.New("invalid field name")
 		}
 	}
-	for app, v := range c.Applications {
-		if len(strings.Split(app, ":")) != 2 || v.Cluster == "" || v.Project == "" || v.Namespace == "" || len(v.PodUIDs) == 0 || len(v.PodUIDs) > 500 {
-			return errors.New("incomplete application mapping")
-		}
-	}
 	token := os.Getenv("ARGOORBIT_PROXY_KEY")
 	if len(token) < 32 {
 		return errors.New("proxy key requires 32 or more bytes")
 	}
-	s := server{c, &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, token, os.Getenv("ELASTIC_API_KEY"), make(chan struct{}, 8)}
+	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resolver, err := newOwnershipResolver(c, client)
+	if err != nil {
+		return err
+	}
+	s := server{config: c, client: client, token: token, apiKey: os.Getenv("ELASTIC_API_KEY"), slots: make(chan struct{}, 8), verifyOwnership: resolver.verify}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/logs", s.logs)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })

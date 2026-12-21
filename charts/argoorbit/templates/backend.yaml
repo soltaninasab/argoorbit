@@ -35,6 +35,9 @@ spec:
           resources: {{ .Values.resources | toJson }}
           envFrom:
             - secretRef: {name: {{ .Values.credentialsSecret | quote }}}
+            {{- if .Values.ownershipCredentialsSecret }}
+            - secretRef: {name: {{ .Values.ownershipCredentialsSecret | quote }}}
+            {{- end }}
           env:
             - {name: ARGOORBIT_CONFIG, value: /config/config.json}
             - {name: TLS_CERT_FILE, value: /tls/tls.crt}
