@@ -44,6 +44,7 @@ data:
     p, fixture-viewer, extensions, invoke, argoorbit-log-fixture, allow
     p, fixture-no-invoke, applications, get, default/fixture-visible, allow
     p, fixture-ownership-reader, applications, get, default/fixture-ownership, allow
+    p, fixture-ownership-reader, clusters, get, https://kubernetes.default.svc, allow
 YAML
 cat tls.crt argoorbit-logs.crt > proxy-ca.crt
 kubectl -n argocd create configmap fixture-proxy-trust --from-file=ca.crt=proxy-ca.crt

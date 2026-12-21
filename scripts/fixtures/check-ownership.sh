@@ -10,7 +10,7 @@ check_ownership_fixture() {
     kubectl -n argocd patch configmap argocd-tls-certs-cm --type merge --patch-file /dev/stdin
   kubectl -n argocd rollout restart deployment/argocd-repo-server
   kubectl -n argocd rollout status deployment/argocd-repo-server --timeout=90s
-  kubectl -n argocd apply -f - <<YAML
+  cat > ownership-application.yaml <<YAML
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -29,6 +29,7 @@ spec:
       prune: false
       selfHeal: true
 YAML
+  kubectl -n argocd apply -f ownership-application.yaml
   if ! kubectl -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced application/fixture-ownership --timeout=120s; then
     kubectl -n argocd get application fixture-ownership -o json | jq '{status:.status.sync.status,conditionTypes:[.status.conditions[]?.type]}' >&2
     return 1
@@ -46,6 +47,9 @@ YAML
   "${client[@]}" --fail --oauth2-bearer "$reader" \
     "$base/api/v1/applications/fixture-ownership/resource-tree?appNamespace=argocd" |
     jq -e --arg uid "$pod_uid" 'any(.nodes[]; .kind == "Pod" and .namespace == "default" and .name == "ownership-fixture-pod" and .uid == $uid)' >/dev/null
+  "${client[@]}" --fail --oauth2-bearer "$reader" \
+    "$base/api/v1/clusters/in-cluster?id.type=name" |
+    jq -e '.name == "in-cluster" and .server == "https://kubernetes.default.svc"' >/dev/null
   denied_app=$("${client[@]}" --oauth2-bearer "$reader" --output /dev/null --write-out '%{http_code}' \
     "$base/api/v1/applications/fixture-hidden?appNamespace=argocd")
   denied_tree=$("${client[@]}" --oauth2-bearer "$reader" --output /dev/null --write-out '%{http_code}' \
@@ -55,6 +59,35 @@ YAML
   test "$denied_app" = 403
   test "$denied_tree" = 403
   test "$denied_extension" = 401
+  check_live_identity "$pod_uid" "$cluster_uid"
+  kubectl -n argocd delete application fixture-ownership --wait=true --timeout=30s
+  kubectl -n argocd create -f ownership-application.yaml
+  "${client[@]}" --fail --oauth2-bearer "$reader" \
+    "$base/api/v1/applications/fixture-ownership?appNamespace=argocd" |
+    jq -e --arg old "$app_uid" '.metadata.uid != $old and (.metadata.uid | length > 0) and .metadata.name == "fixture-ownership"' >/dev/null
+  printf 'Recreated Application was distinguishable by its current UID\n'
   test "$(provider_count)" = 1
   printf 'Scoped ownership API returned the current Application and managed Pod UIDs; independent kube-system UID was available\n'
+}
+
+check_live_identity() {
+  local pod_uid=$1 cluster_uid=$2 token server
+  local -a kube_client
+  kubectl -n default create serviceaccount fixture-owner-read
+  kubectl -n default create role fixture-owner-read --verb=get --resource=pods --resource-name=ownership-fixture-pod
+  kubectl -n default create rolebinding fixture-owner-read --role=fixture-owner-read --serviceaccount=default:fixture-owner-read
+  kubectl create clusterrole fixture-cluster-id-read --verb=get --resource=namespaces --resource-name=kube-system
+  kubectl create clusterrolebinding fixture-cluster-id-read --clusterrole=fixture-cluster-id-read --serviceaccount=default:fixture-owner-read
+  token=$(kubectl -n default create token fixture-owner-read --duration=10m)
+  server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+  kubectl config view --raw --minify --flatten -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 --decode > fixture-kube-ca.crt
+  kube_client=(curl --silent --show-error --connect-timeout 3 --max-time 10 --cacert fixture-kube-ca.crt --oauth2-bearer "$token")
+  "${kube_client[@]}" --fail "$server/api/v1/namespaces/default/pods/ownership-fixture-pod" |
+    jq -e --arg uid "$pod_uid" '.metadata.uid == $uid and .metadata.deletionTimestamp == null' >/dev/null
+  "${kube_client[@]}" --fail "$server/api/v1/namespaces/kube-system" |
+    jq -e --arg uid "$cluster_uid" '.metadata.uid == $uid' >/dev/null
+  for path in /api/v1/namespaces/default/pods /api/v1/namespaces/default/secrets /api/v1/namespaces/default; do
+    test "$("${kube_client[@]}" --output /dev/null --write-out '%{http_code}' "$server$path")" = 403
+  done
+  printf 'Live scoped Kubernetes reads matched the Pod and kube-system UIDs and denied unrelated lists and namespace reads\n'
 }
