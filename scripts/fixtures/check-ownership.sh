@@ -140,7 +140,7 @@ check_ownership_churn() {
     kubectl -n argocd apply -f -
   kubectl -n argocd rollout restart deployment/argoorbit-logs
   kubectl -n argocd rollout status deployment/argoorbit-logs --timeout=90s
-  check_restored_log "$viewer" "$log_route" "$((++expected))"
+  check_regranted_log "$viewer" "$log_route" "$((++expected))"
 
   kubectl -n default delete pod "$managed_pod" --wait=true --timeout=60s
   test "$(kubectl -n argocd get application fixture-ownership -o jsonpath='{.metadata.uid}')" = "$new_app"
@@ -191,6 +191,35 @@ check_restored_log() {
   test "$(provider_count)" = "$expected"
   printf 'Authorized log access restored with the expected provider count
 '
+}
+
+check_regranted_log() {
+  local viewer=$1 log_route=$2 expected=$3 attempt status count
+  local before=$((expected - 1))
+  # The proxy may briefly retain an unavailable backend endpoint after rollout.
+  # Retry only HTTP 502 with no additional provider call; other results fail.
+  for attempt in {1..10}; do
+    status=$(proxy_request "$viewer" fixture-ownership "$log_route" --output regrant-response.json --write-out '%{http_code}')
+    count=$(provider_count)
+    if [[ "$status" == 200 ]]; then
+      test "$count" = "$expected"
+      jq -e '. == [{time:["2026-01-01T00:00:00Z"],message:["scope-probe fixture record"]}]' regrant-response.json >/dev/null
+      printf 'Authorized log access restored after deliberate regrant
+'
+      return 0
+    fi
+    if [[ "$status" != 502 || "$count" != "$before" ]]; then
+      printf 'Unexpected regrant response: HTTP %s, provider count %s
+' "$status" "$count" >&2
+      return 1
+    fi
+    printf 'Backend rollout transition: HTTP 502 without provider access (attempt %s)
+' "$attempt"
+    sleep 1
+  done
+  printf 'Backend did not recover within the regrant retry bound
+' >&2
+  return 1
 }
 
 check_live_identity() {
