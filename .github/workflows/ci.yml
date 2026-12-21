@@ -26,6 +26,9 @@ jobs:
           npm ci
           npm run build
           npm test
+      - name: Audit the extension lockfile
+        working-directory: ui
+        run: npm audit --json
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.12'
@@ -44,6 +47,13 @@ jobs:
           go vet ./...
           go test -race ./...
           go build -o "$RUNNER_TEMP/" ./...
+      - name: Check Go dependencies and the standard library
+        working-directory: backend
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          GOBIN="$RUNNER_TEMP/argoorbit-audit-bin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$RUNNER_TEMP/argoorbit-audit-bin/govulncheck" ./...
 
   helm:
     runs-on: ubuntu-24.04
@@ -85,10 +95,18 @@ jobs:
         with:
           node-version: '24.24.0'
           package-manager-cache: false
-      - name: Record upstream image index digests
+      - name: Check OCI base image pins and build platforms
         run: |
-          for image in golang:1.26.12-alpine3.25 node:24.24.0-alpine3.25 busybox:1.37.0; do
-            docker buildx imagetools inspect "$image" | sed -n '/^Name:/p; /^Digest:/p'
-          done
+          refs=$(awk 'toupper($1) == "FROM" && $2 != "scratch" { print $2 }' images/*.Dockerfile)
+          while IFS= read -r ref; do
+            if [[ ! "$ref" =~ @sha256:[[:xdigit:]]{64}$ ]]; then
+              printf 'Base image requires a SHA-256 index digest: %s\n' "$ref" >&2
+              exit 1
+            fi
+            printf 'Checking linux/amd64 and linux/arm64 descriptors for %s\n' "$ref"
+            docker buildx imagetools inspect --raw "$ref" |
+              jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] |
+                index("amd64") != null and index("arm64") != null'
+          done <<< "$refs"
       - name: Check the copied extension bundle
         run: bash scripts/check-extension-image.sh
