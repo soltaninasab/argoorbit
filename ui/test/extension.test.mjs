@@ -10,7 +10,8 @@ test("bundle registers system and resource views without its own React runtime",
   };
   vm.runInNewContext(
     readFileSync(
-      new URL("../dist/extension-argoorbit.js", import.meta.url),
+      process.env.ARGOORBIT_TEST_BUNDLE ??
+        new URL("../dist/extension-argoorbit.js", import.meta.url),
       "utf8",
     ),
     { extensionsAPI },

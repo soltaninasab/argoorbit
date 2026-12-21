@@ -9,6 +9,7 @@ on:
       - charts/argoorbit/**
       - backend/**
       - images/backend.Dockerfile
+      - images/backend.Dockerfile.dockerignore
   workflow_dispatch:
 permissions:
   contents: read

@@ -1,6 +1,6 @@
-FROM node:24.12.0-alpine AS build
+FROM node:24.24.0-alpine3.25 AS build
 WORKDIR /src
-COPY ui/package*.json ./
+COPY ui/package.json ui/package-lock.json ./
 RUN npm ci
 COPY ui/ .
 RUN npm run build && npm test

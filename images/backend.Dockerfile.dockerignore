@@ -1,0 +1,7 @@
+**
+!backend/
+!backend/go.mod
+!backend/go.sum
+!backend/cmd/
+!backend/cmd/argoorbit/
+!backend/cmd/argoorbit/*.go
