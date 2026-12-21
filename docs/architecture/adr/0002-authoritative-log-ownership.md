@@ -25,3 +25,9 @@ The first implementation limits grants to Applications in the configured Argo CD
 The resolver reads the Application, named cluster server, live cluster identity, resource tree and each live Pod through scoped HTTPS reads. A self-referencing tracking annotation and installation ID must match. Any unavailable, stale or mismatched identity denies the request before provider work; a second read pass after successful provider work suppresses records if ownership changed. The handler retains the eight per-replica slots and uses three-second verification and ten-second overall deadlines. No ownership cache is used. Because these are separate authorities, the checks cannot make a transactional assertion across the search. An operator must control tracking configuration, resource mutation privileges, collector attribution and grants.
 
 Controller-owned Pods, Applications in other namespaces, and additional lifecycle and entitlement cases remain unfinished. The next increment must validate a bounded live controller owner chain with exact UID and tracking identity, avoiding broad read permissions.
+
+## Deployment owner-chain increment
+
+The next implementation accepts the fixed Pod → ReplicaSet → Deployment relationship. It requires exactly one controller reference at each child, apps/v1 owner references, same-namespace tree entries and exact live object names and UIDs. It verifies root tracking and installation identity and rejects conflicting child tracking. It rejects deleting or untracked ancestors, ambiguous or unknown controllers and missing scoped reads. Only exact named ReplicaSet and Deployment get permissions are needed. No general traversal, list permission or dynamic API discovery is added.
+
+This keeps the explicit Pod UID grant and fail-closed behavior on churn. Other workload controllers remain denied pending scoped qualification.

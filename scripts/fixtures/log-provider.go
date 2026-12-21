@@ -19,7 +19,7 @@ const expectedQuery = `{
   "query":{"bool":{"filter":[
     {"term":{"cluster":"CLUSTER_UID"}},
     {"term":{"namespace":"default"}},
-    {"terms":{"pod_uid":["POD_UID"]}},
+    {"terms":{"pod_uid":["POD_UID","MANAGED_UID"]}},
     {"range":{"timestamp":{"gte":"now-1h","lte":"now"}}},
     {"match_phrase":{"message":"scope-probe"}}
   ]}},
@@ -40,12 +40,12 @@ func main() {
 		log.Fatal("missing fixture API key")
 	}
 	var expected any
-	if err := json.Unmarshal([]byte(strings.NewReplacer("CLUSTER_UID", os.Getenv("FIXTURE_CLUSTER_UID"), "POD_UID", os.Getenv("FIXTURE_POD_UID")).Replace(expectedQuery)), &expected); err != nil {
+	if err := json.Unmarshal([]byte(strings.NewReplacer("CLUSTER_UID", os.Getenv("FIXTURE_CLUSTER_UID"), "POD_UID", os.Getenv("FIXTURE_POD_UID"), "MANAGED_UID", os.Getenv("FIXTURE_MANAGED_UID")).Replace(expectedQuery)), &expected); err != nil {
 		log.Fatal(err)
 	}
 	var calls atomic.Uint64
 	mux := http.NewServeMux()
-	// This read-only Git repository contains only the synthetic Pod manifest.
+	// This read-only Git repository contains only synthetic workload manifests.
 	mux.Handle("GET /repo/", http.StripPrefix("/repo/", http.FileServer(http.Dir("/repo"))))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)

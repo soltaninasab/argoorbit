@@ -1,6 +1,6 @@
 # Development status
 
-**Milestone** M2-01 fixture verified, M2-02 direct Pod resolver in qualification · **Branch** `feat/argoorbit-initial-release` · **Baseline** `f087746bc7d5513c9111d65b0e14ad95e0916e3f` · [Draft PR #1](https://github.com/soltaninasab/argoorbit/pull/1)
+**Milestone** M2-01 fixture verified, M2-02 direct Pod validated, Deployment path in qualification · **Branch** `feat/argoorbit-initial-release` · **Baseline** `f087746bc7d5513c9111d65b0e14ad95e0916e3f` · [Draft PR #1](https://github.com/soltaninasab/argoorbit/pull/1)
 
 ## Completed work
 
@@ -16,18 +16,18 @@
 - Advanced M3-01 provider response validation. The 12 existing authorization tests and 17 new provider-response cases passed, as did source and packaged-fixture CI. [Evidence](EVIDENCE.md#2026-12-21-m3-01-provider-response-contract-subset)
 - Started approved M2-02. The real Argo CD fixture proves scoped Application and managed resource-tree UID reads, expected cluster-name lookup, matching live Pod and cluster namespace UID reads, denied unrelated reads, and identification of a recreated same-name Application. [Ownership evidence](EVIDENCE.md#2026-12-21-m2-02-scoped-ownership-authority)
 
-- Implemented the first direct Pod resolver increment: immutable grant validation, scoped live Argo CD and Kubernetes ownership reads before and after the provider request, exact cluster UID filtering, and denied controller-owned Pods pending owner-chain support. Local TLS authority regression tests, configuration tests, Go build/vet, Helm and shell/manifest lint passed. Hosted fixture qualification pending. [Evidence](EVIDENCE.md#2026-12-21-m2-02-direct-pod-resolver)
+- Implemented the first direct Pod resolver increment: immutable grant validation, scoped live Argo CD and Kubernetes ownership reads before and after the provider request, exact cluster UID filtering, and denied controller-owned Pods pending owner-chain support. Local TLS authority regression tests, configuration tests, Go build/vet, Helm and shell/manifest lint passed. Hosted fixture, Go race, image, history and Helm checks passed at c864e80. [Evidence](EVIDENCE.md#2026-12-21-m2-02-direct-pod-resolver)
 
 ## Open work and blockers
 
-- The owner approved current Pod ownership only and scoped authoritative read access on 2026-12-21. M2-02 still requires real-host direct Pod qualification, controller-owner chain support, additional lifecycle and entitlement tests, and source/collector qualification. [Accepted ADR](../architecture/adr/0002-authoritative-log-ownership.md)
+- The owner approved current Pod ownership only and scoped authoritative read access on 2026-12-21. M2-02 now has direct Pod host evidence. The bounded Deployment owner path has local tests and its expanded fixture awaits CI. Additional lifecycle, entitlement and collector qualification remain open. [Accepted ADR](../architecture/adr/0002-authoritative-log-ownership.md)
 - The three BusyBox advisory matches were eliminated from the development image by replacing the multi-call runtime with a static Go installer. Full candidate security and source review remain open.
 - Production qualification is open across host browser, deployment lifecycle, full security and dependency review, performance, operations, offline and release-candidate gates. The maturity score is **57/140**.
 - License, canonical module path and public distribution destinations remain owner decisions. Existing module and chart defaults are documented in [COMPATIBILITY.md](COMPATIBILITY.md). The FMRA environment does not have authorization for this work.
 
 ## Exact next action
 
-Qualify the direct Pod resolver and migrated chart against the hosted disposable Argo CD fixture. Retain the direct Pod limitation until the bounded, UID-checked controller owner chain has been implemented and validated using exact scoped read authority. The next increment should support Pod → ReplicaSet → Deployment with negative stale, foreign and missing-owner tests. [Roadmap](ROADMAP.md#prioritized-backlog)
+Qualify the bounded Pod → ReplicaSet → Deployment resolver and the expanded disposable Argo CD fixture. After it passes, isolate Application recreation with unchanged Pod identities and verify live tracking reassignment and authority revocation through the product route. Other controller kinds remain denied pending qualification. [Roadmap](ROADMAP.md#prioritized-backlog)
 
 ## Tools and handoff
 

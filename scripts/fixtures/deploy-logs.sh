@@ -79,7 +79,7 @@ YAML
 }
 
 install_log_backend() {
-  local repo_root=$1 app_uid=$2 pod_uid=$3 cluster_uid=$4 reader=$5
+  local repo_root=$1 app_uid=$2 pod_uid=$3 cluster_uid=$4 reader=$5 managed_uid=$6
   cat fixture-log-provider.crt tls.crt fixture-kube-ca.crt > backend-ca.crt
   kubectl -n argocd create configmap argoorbit-provider-ca --from-file=ca.crt=backend-ca.crt
   printf '%s' "$reader" > argo-read.token
@@ -87,12 +87,12 @@ install_log_backend() {
     --from-file=ARGOORBIT_ARGOCD_READ_TOKEN=argo-read.token \
     --from-file=ARGOORBIT_KUBE_TOKEN_IN_CLUSTER=kube-read.token
   kubectl -n argocd set env deployment/fixture-log-provider \
-    "FIXTURE_POD_UID=$pod_uid" "FIXTURE_CLUSTER_UID=$cluster_uid"
+    "FIXTURE_POD_UID=$pod_uid" "FIXTURE_CLUSTER_UID=$cluster_uid" "FIXTURE_MANAGED_UID=$managed_uid"
   kubectl -n argocd rollout status deployment/fixture-log-provider --timeout=90s
 
-  jq -n --arg app "$app_uid" --arg pod "$pod_uid" --arg cluster "$cluster_uid" '
+  jq -n --arg app "$app_uid" --arg pod "$pod_uid" --arg managed "$managed_uid" --arg cluster "$cluster_uid" '
     def grant($project; $alias):
-      {Project:$project,Cluster:$alias,Namespace:"default",ApplicationUID:$app,ClusterUID:$cluster,PodUIDs:[$pod]};
+      {Project:$project,Cluster:$alias,Namespace:"default",ApplicationUID:$app,ClusterUID:$cluster,PodUIDs:[$pod,$managed]};
     def destination:
       {Server:"https://kubernetes.default.svc",UID:$cluster,TokenEnv:"ARGOORBIT_KUBE_TOKEN_IN_CLUSTER"};
     {Endpoint:"https://fixture-log-provider.argocd.svc",Index:"fixture-logs",TimeField:"timestamp",
@@ -141,8 +141,38 @@ spec:
       requests: {cpu: 10m, memory: 16Mi}
       limits: {cpu: 100m, memory: 64Mi}
 YAML
+  cat > ownership-source/deployment.yaml <<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ownership-fixture-deployment
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: ownership-fixture-deployment}
+  template:
+    metadata:
+      labels: {app: ownership-fixture-deployment}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: sleeper
+        image: docker.io/library/redis@sha256:de4d18872bf67ad0bd62224a712263975ca1d53b9b1d0d5d076082e7fa887890
+        command: [sleep, "3600"]
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        resources:
+          requests: {cpu: 10m, memory: 16Mi}
+          limits: {cpu: 100m, memory: 64Mi}
+YAML
   git -C ownership-source init --initial-branch=main
-  git -C ownership-source add pod.yaml
+  git -C ownership-source add pod.yaml deployment.yaml
   git -C ownership-source -c user.name='ArgoOrbit fixture' -c user.email=fixture@example.invalid commit -m 'Synthetic ownership fixture'
   git clone --bare ownership-source provider-image/fixture.git
   git --git-dir=provider-image/fixture.git update-server-info

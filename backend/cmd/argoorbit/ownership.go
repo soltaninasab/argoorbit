@@ -86,7 +86,12 @@ type objectMeta struct {
 	Name, Namespace, UID string
 	DeletionTimestamp    *string
 	Annotations          map[string]string
-	OwnerReferences      []json.RawMessage
+	OwnerReferences      []ownerReference
+}
+
+type ownerReference struct {
+	APIVersion, Kind, Name, UID string
+	Controller                  bool
 }
 
 type applicationIdentity struct {
@@ -153,39 +158,96 @@ func (o *ownershipResolver) verify(parent context.Context, app string, scope Sco
 	if !o.get(ctx, o.config.ArgoCDURL, appPath+"/resource-tree"+appQuery, o.argoToken, &tree) {
 		return false
 	}
-	granted := make(map[string]treeNode, len(scope.PodUIDs))
-	for _, uid := range scope.PodUIDs {
-		granted[uid] = treeNode{}
-	}
+	nodes := make(map[string]treeNode, len(tree.Nodes))
 	for _, node := range tree.Nodes {
-		if previous, ok := granted[node.UID]; ok {
-			if previous.UID != "" || node.Group != "" || node.Kind != "Pod" ||
-				node.Namespace != scope.Namespace || !dnsName.MatchString(node.Name) {
-				return false
-			}
-			granted[node.UID] = node
+		if _, exists := nodes[node.UID]; exists {
+			// A repeated UID makes identity ambiguous.
+			nodes[node.UID] = treeNode{}
+		} else {
+			nodes[node.UID] = node
 		}
 	}
 	for _, uid := range scope.PodUIDs {
-		node := granted[uid]
-		if node.UID == "" || !o.verifyPod(ctx, cluster, name, scope, node) {
+		node := nodes[uid]
+		if !node.matches("", "Pod", scope.Namespace, node.Name, uid) ||
+			!o.verifyPod(ctx, cluster, name, scope, nodes, node) {
 			return false
 		}
 	}
 	return ctx.Err() == nil
 }
 
-// The first resolver qualifies directly tracked Pods. A controller-owned Pod
-// needs a separate live owner-chain verification before it can be granted.
-func (o *ownershipResolver) verifyPod(ctx context.Context, cluster Cluster, app string, scope Scope, node treeNode) bool {
-	var pod struct{ Metadata objectMeta }
-	path := "/api/v1/namespaces/" + url.PathEscape(scope.Namespace) + "/pods/" + url.PathEscape(node.Name)
-	if !o.get(ctx, cluster.Server, path, o.kubeTokens[scope.Cluster], &pod) {
+func (n treeNode) matches(group, kind, namespace, name, uid string) bool {
+	return n.Group == group && n.Kind == kind && n.Namespace == namespace &&
+		n.Name == name && dnsName.MatchString(name) && n.UID == uid && identity.MatchString(uid)
+}
+
+func (o *ownershipResolver) readObject(ctx context.Context, cluster Cluster, scope Scope, node treeNode, collection string) (objectMeta, bool) {
+	var object struct{ Metadata objectMeta }
+	path := collection + "/" + url.PathEscape(node.Name)
+	if !o.get(ctx, cluster.Server, path, o.kubeTokens[scope.Cluster], &object) {
+		return objectMeta{}, false
+	}
+	meta := object.Metadata
+	return meta, meta.Name == node.Name && meta.Namespace == scope.Namespace && meta.UID == node.UID &&
+		meta.DeletionTimestamp == nil
+}
+
+func (m objectMeta) controller(kind string) (ownerReference, bool) {
+	if len(m.OwnerReferences) != 1 {
+		return ownerReference{}, false
+	}
+	owner := m.OwnerReferences[0]
+	return owner, owner.Controller && owner.APIVersion == "apps/v1" && owner.Kind == kind &&
+		dnsName.MatchString(owner.Name) && identity.MatchString(owner.UID)
+}
+
+func trackingID(app, group, kind, namespace, name string) string {
+	return app + ":" + group + "/" + kind + ":" + namespace + "/" + name
+}
+
+func (o *ownershipResolver) tracked(meta objectMeta, tracking string) bool {
+	return meta.Annotations["argocd.argoproj.io/tracking-id"] == tracking &&
+		meta.Annotations["argocd.argoproj.io/installation-id"] == o.config.ArgoCDInstallationID
+}
+
+// A child can inherit its root's non-self-referencing tracking annotation.
+// Reject any annotation that conflicts with the verified root or installation.
+func (o *ownershipResolver) consistentChild(meta objectMeta, rootTracking string) bool {
+	tracking := meta.Annotations["argocd.argoproj.io/tracking-id"]
+	installation := meta.Annotations["argocd.argoproj.io/installation-id"]
+	return (tracking == "" || tracking == rootTracking) &&
+		(installation == "" || installation == o.config.ArgoCDInstallationID)
+}
+
+func (o *ownershipResolver) verifyPod(ctx context.Context, cluster Cluster, app string, scope Scope, nodes map[string]treeNode, node treeNode) bool {
+	podCollection := "/api/v1/namespaces/" + url.PathEscape(scope.Namespace) + "/pods"
+	pod, ok := o.readObject(ctx, cluster, scope, node, podCollection)
+	if !ok {
 		return false
 	}
-	meta := pod.Metadata
-	return meta.Name == node.Name && meta.Namespace == scope.Namespace && meta.UID == node.UID &&
-		meta.DeletionTimestamp == nil && len(meta.OwnerReferences) == 0 &&
-		meta.Annotations["argocd.argoproj.io/tracking-id"] == app+":/Pod:"+scope.Namespace+"/"+node.Name &&
-		meta.Annotations["argocd.argoproj.io/installation-id"] == o.config.ArgoCDInstallationID
+	if len(pod.OwnerReferences) == 0 {
+		return o.tracked(pod, trackingID(app, "", "Pod", scope.Namespace, node.Name))
+	}
+	// The first controller path is bounded to Pod -> ReplicaSet -> Deployment.
+	// Each UID and name must agree between the cached tree and a live read.
+	rsOwner, ok := pod.controller("ReplicaSet")
+	rsNode := nodes[rsOwner.UID]
+	if !ok || !rsNode.matches("apps", "ReplicaSet", scope.Namespace, rsOwner.Name, rsOwner.UID) {
+		return false
+	}
+	prefix := "/apis/apps/v1/namespaces/" + url.PathEscape(scope.Namespace)
+	rs, ok := o.readObject(ctx, cluster, scope, rsNode, prefix+"/replicasets")
+	if !ok {
+		return false
+	}
+	depOwner, ok := rs.controller("Deployment")
+	depNode := nodes[depOwner.UID]
+	if !ok || !depNode.matches("apps", "Deployment", scope.Namespace, depOwner.Name, depOwner.UID) {
+		return false
+	}
+	dep, ok := o.readObject(ctx, cluster, scope, depNode, prefix+"/deployments")
+	rootTracking := trackingID(app, "apps", "Deployment", scope.Namespace, depNode.Name)
+	return ok && len(dep.OwnerReferences) == 0 && o.tracked(dep, rootTracking) &&
+		o.consistentChild(rs, rootTracking) && o.consistentChild(pod, rootTracking)
 }

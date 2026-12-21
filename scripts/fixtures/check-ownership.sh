@@ -5,6 +5,7 @@ check_ownership_fixture() {
   local repo_root=$1 base=$2 version_route=$3
   local -a client=("${@:4}")
   local revision reader app_uid pod_uid cluster_uid denied_app denied_tree denied_extension
+  local managed_pod managed_uid rs_name rs_uid dep_uid
   local repo_url=https://fixture-log-provider.argocd.svc/repo/fixture.git
   revision=$(git -C ownership-source rev-parse HEAD)
   jq -n --rawfile cert fixture-log-provider.crt '{data:{"fixture-log-provider.argocd.svc":$cert}}' |
@@ -36,6 +37,13 @@ YAML
     return 1
   fi
   kubectl -n default wait --for=condition=Ready pod/ownership-fixture-pod --timeout=60s
+  kubectl -n default rollout status deployment/ownership-fixture-deployment --timeout=90s
+  managed_pod=$(kubectl -n default get pod -l app=ownership-fixture-deployment -o jsonpath='{.items[0].metadata.name}')
+  managed_uid=$(kubectl -n default get pod "$managed_pod" -o jsonpath='{.metadata.uid}')
+  rs_name=$(kubectl -n default get pod "$managed_pod" -o jsonpath='{.metadata.ownerReferences[0].name}')
+  rs_uid=$(kubectl -n default get replicaset "$rs_name" -o jsonpath='{.metadata.uid}')
+  dep_uid=$(kubectl -n default get deployment ownership-fixture-deployment -o jsonpath='{.metadata.uid}')
+  test -n "$managed_uid" && test -n "$rs_uid" && test -n "$dep_uid"
   reader=$(mint_token fixture-ownership-reader)
   app_uid=$(kubectl -n argocd get application fixture-ownership -o jsonpath='{.metadata.uid}')
   pod_uid=$(kubectl -n default get pod ownership-fixture-pod -o jsonpath='{.metadata.uid}')
@@ -45,9 +53,20 @@ YAML
   "${client[@]}" --fail --oauth2-bearer "$reader" \
     "$base/api/v1/applications/fixture-ownership?appNamespace=argocd" |
     jq -e --arg uid "$app_uid" '.metadata.uid == $uid and .metadata.namespace == "argocd" and .spec.project == "default" and .spec.destination.name == "in-cluster" and .spec.destination.namespace == "default"' >/dev/null
-  "${client[@]}" --fail --oauth2-bearer "$reader" \
-    "$base/api/v1/applications/fixture-ownership/resource-tree?appNamespace=argocd" |
-    jq -e --arg uid "$pod_uid" 'any(.nodes[]; .kind == "Pod" and .namespace == "default" and .name == "ownership-fixture-pod" and .uid == $uid)' >/dev/null
+  local attempt
+  for attempt in {1..15}; do
+    if "${client[@]}" --fail --oauth2-bearer "$reader" \
+      "$base/api/v1/applications/fixture-ownership/resource-tree?appNamespace=argocd" |
+      jq -e --arg direct "$pod_uid" --arg managed "$managed_uid" --arg rs "$rs_uid" --arg dep "$dep_uid" '
+        any(.nodes[]; .kind == "Pod" and .namespace == "default" and .name == "ownership-fixture-pod" and .uid == $direct) and
+        any(.nodes[]; .kind == "Pod" and .namespace == "default" and .uid == $managed) and
+        any(.nodes[]; .kind == "ReplicaSet" and .namespace == "default" and .uid == $rs) and
+        any(.nodes[]; .kind == "Deployment" and .namespace == "default" and .uid == $dep)' >/dev/null; then
+      break
+    fi
+    test "$attempt" -lt 15 || return 1
+    sleep 2
+  done
   "${client[@]}" --fail --oauth2-bearer "$reader" \
     "$base/api/v1/clusters/in-cluster?id.type=name" |
     jq -e '.name == "in-cluster" and .server == "https://kubernetes.default.svc"' >/dev/null
@@ -60,23 +79,23 @@ YAML
   test "$denied_app" = 403
   test "$denied_tree" = 403
   test "$denied_extension" = 401
-  check_live_identity "$pod_uid" "$cluster_uid"
-  install_log_backend "$repo_root" "$app_uid" "$pod_uid" "$cluster_uid" "$reader"
+  check_live_identity "$pod_uid" "$cluster_uid" "$managed_pod" "$managed_uid" "$rs_name" "$rs_uid" "$dep_uid"
+  install_log_backend "$repo_root" "$app_uid" "$pod_uid" "$cluster_uid" "$reader" "$managed_uid"
   printf 'Scoped ownership API returned the current Application and managed Pod UIDs; independent kube-system UID was available\n'
 }
 
 check_ownership_churn() {
-  local viewer=$1 log_route=$2 base=$3 old_app old_pod current
+  local viewer=$1 log_route=$2 base=$3 old_app old_pod current managed_pod
   local -a client=("${@:4}")
   old_app=$(kubectl -n argocd get application fixture-ownership -o jsonpath='{.metadata.uid}')
-  old_pod=$(kubectl -n default get pod ownership-fixture-pod -o jsonpath='{.metadata.uid}')
-  kubectl -n default delete pod ownership-fixture-pod --wait=true --timeout=60s
+  managed_pod=$(kubectl -n default get pod -l app=ownership-fixture-deployment -o jsonpath='{.items[0].metadata.name}')
+  old_pod=$(kubectl -n default get pod "$managed_pod" -o jsonpath='{.metadata.uid}')
+  kubectl -n default delete pod "$managed_pod" --wait=true --timeout=60s
   test "$(proxy_request "$viewer" fixture-ownership "$log_route" --output /dev/null --write-out '%{http_code}')" = 403
   test "$(provider_count)" = 1
-  current=$(kubectl -n default get pod ownership-fixture-pod --ignore-not-found -o jsonpath='{.metadata.uid}')
+  current=$(kubectl -n default get pod "$managed_pod" --ignore-not-found -o jsonpath='{.metadata.uid}')
   test "$current" != "$old_pod"
-  printf 'Deleted or replaced Pod UID was denied without provider access
-'
+  printf 'Deleted or replaced Deployment Pod UID was denied without provider access\n'
   kubectl -n argocd delete application fixture-ownership --wait=true --timeout=30s
   kubectl -n argocd create -f ownership-application.yaml
   "${client[@]}" --fail --oauth2-bearer "$(mint_token fixture-ownership-reader)" \
@@ -84,16 +103,20 @@ check_ownership_churn() {
     jq -e --arg old "$old_app" '.metadata.uid != $old and (.metadata.uid | length > 0) and .metadata.name == "fixture-ownership"' >/dev/null
   test "$(proxy_request "$viewer" fixture-ownership "$log_route" --output /dev/null --write-out '%{http_code}')" = 403
   test "$(provider_count)" = 1
-  printf 'Recreated Application was denied without provider access
-'
+  printf 'Recreated Application was denied without provider access\n'
 }
 
 check_live_identity() {
-  local pod_uid=$1 cluster_uid=$2 token server
+  local pod_uid=$1 cluster_uid=$2 managed_pod=$3 managed_uid=$4 rs_name=$5 rs_uid=$6 dep_uid=$7 token server
   local -a kube_client
+  local path
   kubectl -n default create serviceaccount fixture-owner-read
-  kubectl -n default create role fixture-owner-read --verb=get --resource=pods --resource-name=ownership-fixture-pod
+  kubectl -n default create role fixture-owner-read --verb=get --resource=pods --resource-name=ownership-fixture-pod --resource-name="$managed_pod"
   kubectl -n default create rolebinding fixture-owner-read --role=fixture-owner-read --serviceaccount=default:fixture-owner-read
+  kubectl -n default create role fixture-rs-read --verb=get --resource=replicasets.apps --resource-name="$rs_name"
+  kubectl -n default create rolebinding fixture-rs-read --role=fixture-rs-read --serviceaccount=default:fixture-owner-read
+  kubectl -n default create role fixture-deployment-read --verb=get --resource=deployments.apps --resource-name=ownership-fixture-deployment
+  kubectl -n default create rolebinding fixture-deployment-read --role=fixture-deployment-read --serviceaccount=default:fixture-owner-read
   kubectl create clusterrole fixture-cluster-id-read --verb=get --resource=namespaces --resource-name=kube-system
   kubectl create clusterrolebinding fixture-cluster-id-read --clusterrole=fixture-cluster-id-read --serviceaccount=default:fixture-owner-read
   token=$(kubectl -n default create token fixture-owner-read --duration=10m)
@@ -105,8 +128,14 @@ check_live_identity() {
     jq -e --arg uid "$pod_uid" '.metadata.uid == $uid and .metadata.deletionTimestamp == null and .metadata.annotations["argocd.argoproj.io/tracking-id"] == "fixture-ownership:/Pod:default/ownership-fixture-pod" and (.metadata.ownerReferences // [] | length) == 0' >/dev/null
   "${kube_client[@]}" --fail "$server/api/v1/namespaces/kube-system" |
     jq -e --arg uid "$cluster_uid" '.metadata.uid == $uid' >/dev/null
-  for path in /api/v1/namespaces/default/pods /api/v1/namespaces/default/secrets /api/v1/namespaces/default; do
+  "${kube_client[@]}" --fail "$server/api/v1/namespaces/default/pods/$managed_pod" |
+    jq -e --arg uid "$managed_uid" --arg owner "$rs_uid" '.metadata.uid == $uid and any(.metadata.ownerReferences[]; .uid == $owner and .kind == "ReplicaSet" and .controller)' >/dev/null
+  "${kube_client[@]}" --fail "$server/apis/apps/v1/namespaces/default/replicasets/$rs_name" |
+    jq -e --arg uid "$rs_uid" --arg owner "$dep_uid" '.metadata.uid == $uid and any(.metadata.ownerReferences[]; .uid == $owner and .kind == "Deployment" and .controller)' >/dev/null
+  "${kube_client[@]}" --fail "$server/apis/apps/v1/namespaces/default/deployments/ownership-fixture-deployment" |
+    jq -e --arg uid "$dep_uid" '.metadata.uid == $uid and .metadata.annotations["argocd.argoproj.io/tracking-id"] == "fixture-ownership:apps/Deployment:default/ownership-fixture-deployment"' >/dev/null
+  for path in /api/v1/namespaces/default/pods /api/v1/namespaces/default/secrets /api/v1/namespaces/default /apis/apps/v1/namespaces/default/deployments /apis/apps/v1/namespaces/default/replicasets; do
     test "$("${kube_client[@]}" --output /dev/null --write-out '%{http_code}' "$server$path")" = 403
   done
-  printf 'Live scoped Kubernetes reads matched the Pod and kube-system UIDs and denied unrelated lists and namespace reads\n'
+  printf 'Live scoped Kubernetes reads matched the direct Pod, Deployment Pod, ReplicaSet, Deployment and kube-system UIDs and denied unrelated lists and namespace reads\n'
 }

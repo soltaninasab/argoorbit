@@ -172,3 +172,107 @@ func TestOwnershipConfig(t *testing.T) {
 		})
 	}
 }
+
+const deploymentTree = `{"nodes":[{"kind":"Pod","namespace":"apps","name":"pod","uid":"uid1"},{"group":"apps","kind":"ReplicaSet","namespace":"apps","name":"rs","uid":"rs-uid"},{"group":"apps","kind":"Deployment","namespace":"apps","name":"dep","uid":"dep-uid"}]}`
+const controlledPod = `{"metadata":{"name":"pod","namespace":"apps","uid":"uid1","ownerReferences":[{"apiVersion":"apps/v1","kind":"ReplicaSet","name":"rs","uid":"rs-uid","controller":true}]}}`
+const ownedReplicaSet = `{"metadata":{"name":"rs","namespace":"apps","uid":"rs-uid","ownerReferences":[{"apiVersion":"apps/v1","kind":"Deployment","name":"dep","uid":"dep-uid","controller":true}]}}`
+const trackedDeployment = `{"metadata":{"name":"dep","namespace":"apps","uid":"dep-uid","annotations":{"argocd.argoproj.io/tracking-id":"api:apps/Deployment:apps/dep"}}}`
+
+func TestDeploymentOwnedLogScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, body string
+		allowed          bool
+	}{
+		{name: "verified chain", allowed: true},
+		{"missing parent in tree", "tree", treeReply, false},
+		{"wrong replica set tree namespace", "tree", strings.Replace(deploymentTree, `"namespace":"apps","name":"rs"`, `"namespace":"other","name":"rs"`, 1), false},
+		{"foreign owner UID", "pod", strings.Replace(controlledPod, "rs-uid", "foreign", 1), false},
+		{"wrong controller type", "pod", strings.Replace(controlledPod, "ReplicaSet", "Job", 1), false},
+		{"not controller", "pod", strings.Replace(controlledPod, "true", "false", 1), false},
+		{"ambiguous controllers", "pod", strings.Replace(controlledPod, `"ownerReferences":[`, `"ownerReferences":[{"kind":"Other","uid":"other"},`, 1), false},
+		{"wrong api version", "pod", strings.Replace(controlledPod, "apps/v1", "other/v1", 1), false},
+		{"stale replica set UID", "rs", strings.Replace(ownedReplicaSet, "rs-uid", "new-uid", 1), false},
+		{"stale replica set owner", "rs", strings.Replace(ownedReplicaSet, "dep-uid", "new-uid", 1), false},
+		{"unavailable replica set", "rs", "", false},
+		{"stale deployment UID", "dep", strings.Replace(trackedDeployment, "dep-uid", "new-uid", 1), false},
+		{"unavailable deployment", "dep", "", false},
+		{"deleting deployment", "dep", strings.Replace(trackedDeployment, `"uid":"dep-uid"`, `"uid":"dep-uid","deletionTimestamp":"now"`, 1), false},
+		{"different application", "dep", strings.Replace(trackedDeployment, "api:apps", "other:apps", 1), false},
+		{"nonself tracking root", "dep", strings.Replace(trackedDeployment, "apps/dep", "apps/other", 1), false},
+		{"conflicting child tracking", "pod", strings.Replace(controlledPod, `"ownerReferences":`, `"annotations":{"argocd.argoproj.io/tracking-id":"other:/Pod:apps/pod"},"ownerReferences":`, 1), false},
+		{"inherited root tracking", "pod", strings.Replace(controlledPod, `"ownerReferences":`, `"annotations":{"argocd.argoproj.io/tracking-id":"api:apps/Deployment:apps/dep"},"ownerReferences":`, 1), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path, token, body := "", "", ""
+				switch r.URL.RequestURI() {
+				case "/api/v1/applications/api?appNamespace=argocd":
+					path, token, body = "app", "argo-token", applicationReply
+				case "/api/v1/applications/api/resource-tree?appNamespace=argocd":
+					path, token, body = "tree", "argo-token", deploymentTree
+				case "/api/v1/clusters/east?id.type=name":
+					path, token, body = "cluster", "argo-token", strings.Replace(clusterReply, "SERVER", "https://"+r.Host, 1)
+				case "/api/v1/namespaces/kube-system":
+					path, token, body = "namespace", "kube-token", namespaceReply
+				case "/api/v1/namespaces/apps/pods/pod":
+					path, token, body = "pod", "kube-token", controlledPod
+				case "/apis/apps/v1/namespaces/apps/replicasets/rs":
+					path, token, body = "rs", "kube-token", ownedReplicaSet
+				case "/apis/apps/v1/namespaces/apps/deployments/dep":
+					path, token, body = "dep", "kube-token", trackedDeployment
+				case "/logs/_search":
+					calls.Add(1)
+					w.Write([]byte(`{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":[{"fields":{"message":["private-record"]}}]}}`))
+					return
+				default:
+					t.Errorf("unexpected authority request %s", r.URL.RequestURI())
+					w.WriteHeader(404)
+					return
+				}
+				if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer "+token {
+					t.Error("incorrect scoped authority request")
+					w.WriteHeader(403)
+					return
+				}
+				if tc.path == path {
+					body = tc.body
+				}
+				if body == "" {
+					w.WriteHeader(503)
+					return
+				}
+				w.Write([]byte(body))
+			}))
+			defer upstream.Close()
+			s := testLogServer(upstream)
+			s.config.ArgoCDURL = upstream.URL
+			s.config.ArgoCDNamespace = "argocd"
+			s.config.Clusters = map[string]Cluster{"east": {Server: upstream.URL, UID: "cluster-uid", TokenEnv: "ARGOORBIT_KUBE_TOKEN_EAST"}}
+			t.Setenv("ARGOORBIT_ARGOCD_READ_TOKEN", "argo-token")
+			t.Setenv("ARGOORBIT_KUBE_TOKEN_EAST", "kube-token")
+			resolver, err := newOwnershipResolver(s.config, s.client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.verifyOwnership = resolver.verify
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("GET", "/v1/logs", nil)
+			r.Header.Set("X-ArgoOrbit-Proxy-Key", "proxy-key")
+			r.Header.Set("Argocd-Application-Name", "argocd:api")
+			r.Header.Set("Argocd-Project-Name", "ops")
+			r.Header.Set("Argocd-Target-Cluster-Name", "east")
+			s.logs(w, r)
+			status, count := 403, int32(0)
+			if tc.allowed {
+				status, count = 200, 1
+			}
+			if w.Code != status || calls.Load() != count || len(s.slots) != 0 {
+				t.Fatalf("status=%d calls=%d slots=%d, want status=%d calls=%d", w.Code, calls.Load(), len(s.slots), status, count)
+			}
+			if strings.Contains(w.Body.String(), "private-record") != tc.allowed {
+				t.Errorf("unexpected record disclosure or absence: %s", w.Body.String())
+			}
+		})
+	}
+}
